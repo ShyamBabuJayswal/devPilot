@@ -21,7 +21,7 @@ public class AppConfig {
         String key = properties.encryptionKey();
         if (key == null || key.length() < 32) {
             throw new IllegalStateException(
-                    "Set TOKEN_ENCRYPTION_KEY in demo/.env to at least 32 random characters");
+                    "Set TOKEN_ENCRYPTION_KEY in backend/.env to at least 32 random characters");
         }
         return Encryptors.delux(key, saltFrom(key));
     }

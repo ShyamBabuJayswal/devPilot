@@ -5,16 +5,16 @@ the maintainer reviews and merges.
 
 1. For anything bigger than a small fix, open an issue first, so that we agree on the idea before you write code.
 2. Fork the repo and create a branch from `develop`, for example `fix-login-message`.
-3. Set up the app as described in the [README](README.md). Use your own keys, and never commit `demo/.env`.
+3. Set up the app as described in the [README](README.md). Use your own keys, and never commit `backend/.env`.
 4. Make one change per pull request. Add or update a test when you change how the backend behaves.
 5. Run the checks. The same ones run on your pull request.
 
    ```powershell
-   cd demo; .\mvnw.cmd test
+   cd backend; .\mvnw.cmd test
    ```
 
    ```powershell
-   cd client; npm run build
+   cd frontend; npm run build
    ```
 
 6. Open the pull request against `develop`, not `main`.
