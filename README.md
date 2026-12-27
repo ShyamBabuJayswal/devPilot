@@ -1,0 +1,94 @@
+# DevPilot
+
+Paste a public GitHub repo link, then ask questions about its code. Answers link to the files they are based on.
+
+- `demo/`: backend (Spring Boot 4, Java 21 or newer, Spring AI)
+- `client/`: frontend (Next.js 16)
+- `docker-compose.yaml`: Postgres with pgvector
+
+## One-time setup
+
+1. **GitHub login.** Open <https://github.com/settings/developers>, choose **New OAuth App**, and enter:
+   - Homepage URL: `http://localhost:3000`
+   - Authorization callback URL: `http://localhost:8080/login/oauth2/code/github`
+2. **Gemini key (free, used first).** Create one at <https://aistudio.google.com/apikey>, in a project without billing.
+   Google may use what is sent on the free tier to improve its products.
+3. **OpenAI key (paid, optional).** Create one at <https://platform.openai.com/api-keys>. In your project's **Limits**
+   page, set a monthly spend limit and turn on **Enforce a hard limit**.
+4. **Admin.** Set `ADMIN_GITHUB_ID` to the `id` shown at `https://api.github.com/users/YOUR_GITHUB_NAME`.
+   That one GitHub account gets the admin page. Nobody else can become admin.
+5. **Google login (optional).** At <https://console.cloud.google.com/auth/clients>, create a **Web application** client
+   with the redirect URI `http://localhost:8080/login/oauth2/code/google`. The Google button appears once
+   `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set.
+6. **Emails from your own Gmail (optional, free, up to 100 a day).** They carry the code that verifies a new email
+   address, "Forgot password" links, and help messages to you. In `demo`, run `save-key.ps1 gmail`: it copies the code
+   of `gmail-mailer.gs`, which you paste at <https://script.google.com/create>, allow with **Run**, and deploy as a
+   **Web app** (execute as **Me**, access **Anyone**). Copy the web app URL and the script saves it.
+   Without email, people can still sign up, but their address is not checked, and the admin page has a
+   **Reset password** button that makes a link to send them.
+7. **Emails through Resend instead (optional).** Verify your own domain at Resend, then set `RESEND_API_KEY`,
+   `MAIL_FROM` and `HELP_EMAIL`. Without a domain, Resend only sends to the address of your Resend account.
+8. **Private settings.** Open `demo/.env` (copy `demo/.env.example` if it does not exist) and fill in the values.
+   `TOKEN_ENCRYPTION_KEY` needs at least 32 random characters. If you change it later, everyone has to log in again.
+
+`demo/.env` holds secrets. Git ignores it. Do not share it.
+
+## Start the app
+
+Start Docker Desktop, then run these in PowerShell from this folder.
+
+```powershell
+docker compose up -d
+```
+
+Backend, in one terminal (needs JDK 21 or newer; change the path if yours is different):
+
+```powershell
+$env:JAVA_HOME = "C:\Program Files\Java\jdk-25.0.2"; cd demo; .\mvnw.cmd spring-boot:run
+```
+
+Frontend, in a second terminal:
+
+```powershell
+cd client; npm install; npm run dev
+```
+
+Open <http://localhost:3000>.
+
+## Tests
+
+The backend tests need Docker running. They use a temporary database and never call Gemini or OpenAI.
+
+```powershell
+cd demo; .\mvnw.cmd test
+```
+
+```powershell
+cd client; npm run lint; npm run build
+```
+
+## Which AI is used
+
+Gemini is used until its free limit is reached. Then the open chat asks the user to start a new chat, and new chats use
+OpenAI if there is a key for it. Gemini is used again when its limit resets. A repo's embeddings come from one AI only.
+
+To save a key without showing it, run this and then copy the key (`github`, `google`, `gmail`, `gemini`,
+`openai`, `database` or `email`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File demo\save-key.ps1 gemini
+```
+
+## Monthly spending limit
+
+The backend stops calling OpenAI when its estimated cost for the calendar month (UTC) reaches `MONTHLY_LIMIT_USD`
+in `demo/.env`. The limit is shared by all users. The estimate uses the prices in
+`demo/src/main/resources/application.properties`, so update them if OpenAI's prices or your models change.
+
+## Contributing
+
+Pull requests are welcome. Start from the `develop` branch and read [CONTRIBUTING.md](CONTRIBUTING.md) first.
+
+## License
+
+[MIT](LICENSE)

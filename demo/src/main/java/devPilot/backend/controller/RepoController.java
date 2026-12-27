@@ -1,0 +1,55 @@
+package devPilot.backend.controller;
+
+import java.util.List;
+import java.util.UUID;
+
+import devPilot.backend.dto.Dtos.AddRepoRequest;
+import devPilot.backend.dto.Dtos.FileView;
+import devPilot.backend.dto.Dtos.RepoView;
+import devPilot.backend.security.AppUserPrinciple;
+import devPilot.backend.services.RepoService;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/api/repos")
+@RequiredArgsConstructor
+public class RepoController {
+    private final RepoService repos;
+
+    @GetMapping
+    List<RepoView> list(@AuthenticationPrincipal AppUserPrinciple user) {
+        return repos.list(user.getId()).stream().map(RepoView::of).toList();
+    }
+
+    @GetMapping("/{repoId}")
+    RepoView get(@AuthenticationPrincipal AppUserPrinciple user, @PathVariable UUID repoId) {
+        return RepoView.of(repos.get(user.getId(), repoId));
+    }
+
+    @GetMapping("/{repoId}/files")
+    List<FileView> files(@AuthenticationPrincipal AppUserPrinciple user, @PathVariable UUID repoId) {
+        return repos.files(user.getId(), repoId);
+    }
+
+    @PostMapping
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    RepoView add(@AuthenticationPrincipal AppUserPrinciple user, @Valid @RequestBody AddRepoRequest request) {
+        return RepoView.of(repos.add(user.getId(), request.url()));
+    }
+
+    @PostMapping("/{repoId}/reindex")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    RepoView reindex(@AuthenticationPrincipal AppUserPrinciple user, @PathVariable UUID repoId) {
+        return RepoView.of(repos.reindex(user.getId(), repoId));
+    }
+
+    @DeleteMapping("/{repoId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void delete(@AuthenticationPrincipal AppUserPrinciple user, @PathVariable UUID repoId) {
+        repos.delete(user.getId(), repoId);
+    }
+}

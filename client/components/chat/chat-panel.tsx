@@ -1,0 +1,208 @@
+"use client"
+
+import { useEffect, useRef, useState } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { ArrowUpIcon, SquareIcon } from "lucide-react"
+
+import { api, ApiError, ask, type Message, type Repo, type Source } from "@/lib/api"
+import { Answer } from "@/components/chat/answer"
+import { Button } from "@/components/ui/button"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Textarea } from "@/components/ui/textarea"
+
+const EXAMPLES = [
+  "What does this project do?",
+  "How is the code organised?",
+  "How do I run it on my computer?",
+]
+
+export function ChatPanel({
+  repo,
+  conversationId,
+  onConversation,
+  onActivity,
+  firstQuestion,
+  onNewChat,
+}: {
+  repo: Repo
+  conversationId: string | null
+  onConversation: (id: string) => void
+  /** Reports the newest answer's sources, and whether an answer is on its way. */
+  onActivity: (busy: boolean, sources: Source[]) => void
+  /** Text to start the question box with. */
+  firstQuestion: string
+  /** Opens an empty chat with this question ready to send. */
+  onNewChat: (question: string) => void
+}) {
+  const client = useQueryClient()
+  // The chat this panel was opened with. New messages are added below its saved ones.
+  const [openedId] = useState(conversationId)
+  const saved = useQuery({
+    queryKey: ["messages", openedId],
+    queryFn: () => api.messages(openedId!),
+    enabled: openedId !== null,
+    staleTime: Infinity,
+    gcTime: 0,
+  })
+  const [added, setAdded] = useState<Message[]>([])
+  const [question, setQuestion] = useState(firstQuestion)
+  const [error, setError] = useState<string | null>(null)
+  const [full, setFull] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const request = useRef<AbortController | null>(null)
+  const scroller = useRef<HTMLDivElement>(null)
+  const followsEnd = useRef(true)
+
+  const messages = [...(saved.data ?? []), ...added]
+  const loading = openedId !== null && saved.isPending
+
+  const sources = messages.at(-1)?.sources
+  useEffect(() => onActivity(busy, sources ?? []), [onActivity, busy, sources])
+
+  useEffect(() => () => request.current?.abort(), [])
+  useEffect(() => {
+    if (followsEnd.current) scroller.current?.scrollTo({ top: scroller.current.scrollHeight })
+  }, [messages.length, added])
+
+  async function submit(text: string) {
+    const value = text.trim()
+    if (!value || busy || loading || saved.isError) return
+    const controller = new AbortController()
+    request.current = controller
+    const answerId = crypto.randomUUID()
+    const update = (change: (answer: Message) => Message) =>
+      setAdded((list) => list.map((item) => (item.id === answerId ? change(item) : item)))
+
+    followsEnd.current = true
+    setBusy(true)
+    setError(null)
+    setFull(false)
+    setQuestion("")
+    setAdded((list) => [
+      ...list,
+      { id: crypto.randomUUID(), role: "USER", content: value, sources: [] },
+      { id: answerId, role: "ASSISTANT", content: "", sources: [] },
+    ])
+    try {
+      const answer = await ask(
+        repo.id,
+        { conversationId, question: value },
+        {
+          onConversation: (conversation) => {
+            onConversation(conversation.id)
+            client.invalidateQueries({ queryKey: ["conversations", repo.id] })
+          },
+          onSources: (sources) => update((item) => ({ ...item, sources })),
+          onText: (chunk) => update((item) => ({ ...item, content: item.content + chunk })),
+        },
+        controller.signal
+      )
+      update(() => ({ ...answer, id: answerId }))
+    } catch (cause) {
+      setAdded((list) => list.filter((item) => item.id !== answerId || item.content))
+      if (!controller.signal.aborted) {
+        setError((cause as Error).message)
+        setFull(cause instanceof ApiError && cause.startNewChat)
+        setQuestion((current) => current || value)
+      }
+    } finally {
+      setBusy(false)
+      client.invalidateQueries({ queryKey: ["usage"] })
+    }
+  }
+
+  return (
+    <main className="flex min-w-0 flex-1 flex-col">
+      <div
+        ref={scroller}
+        className="min-h-0 flex-1 overflow-y-auto"
+        onScroll={(event) => {
+          const box = event.currentTarget
+          followsEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80
+        }}
+      >
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-8 px-4 py-8">
+          {loading && <Skeleton className="h-24 w-full" />}
+          {saved.isError && (
+            <p role="alert" className="text-sm text-destructive">
+              {saved.error.message}
+            </p>
+          )}
+          {!loading && !saved.isError && messages.length === 0 && (
+            <div className="rise flex flex-col items-start gap-2 pt-10">
+              <h1 className="title">Ask about {repo.name}</h1>
+              <p className="mb-2 text-sm text-muted-foreground">Type a question, or start with one of these.</p>
+              {EXAMPLES.map((example) => (
+                <Button key={example} variant="outline" onClick={() => submit(example)}>
+                  {example}
+                </Button>
+              ))}
+            </div>
+          )}
+          {messages.map((message, index) =>
+            message.role === "USER" ? (
+              <p
+                key={message.id}
+                className="rise max-w-[85%] self-end rounded-xl bg-muted px-4 py-2 text-sm break-words whitespace-pre-wrap"
+              >
+                {message.content}
+              </p>
+            ) : (
+              <Answer key={message.id} message={message} writing={busy && index === messages.length - 1} />
+            )
+          )}
+          {error && !full && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
+          {error && full && (
+            <div role="alert" className="rise flex flex-wrap items-center gap-4 rounded-xl border p-4">
+              <p className="min-w-0 flex-1 text-sm">{error}</p>
+              <Button onClick={() => onNewChat(question)}>New chat</Button>
+            </div>
+          )}
+        </div>
+      </div>
+      <form
+        className="mx-auto flex w-full max-w-3xl items-end gap-2 px-4 pb-4"
+        onSubmit={(event) => {
+          event.preventDefault()
+          submit(question)
+        }}
+      >
+        <Textarea
+          className="max-h-40 min-h-10 resize-none"
+          rows={1}
+          value={question}
+          maxLength={4000}
+          onChange={(event) => setQuestion(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault()
+              submit(question)
+            }
+          }}
+          placeholder={`Ask about ${repo.name}`}
+          aria-label="Your question"
+        />
+        {busy ? (
+          <Button
+            type="button"
+            size="icon-lg"
+            variant="outline"
+            aria-label="Stop"
+            title="Stop"
+            onClick={() => request.current?.abort()}
+          >
+            <SquareIcon />
+          </Button>
+        ) : (
+          <Button type="submit" size="icon-lg" disabled={!question.trim() || loading} aria-label="Send" title="Send">
+            <ArrowUpIcon />
+          </Button>
+        )}
+      </form>
+    </main>
+  )
+}

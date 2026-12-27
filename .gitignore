@@ -1,0 +1,21 @@
+# Private settings and keys
+.env
+.env.*
+!.env.example
+
+# Local backups. They can hold user data.
+backup-before-*/
+*.dump
+
+# Editors and system files
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Build output
+node_modules/
+.next/
+target/
+*.log

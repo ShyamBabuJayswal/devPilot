@@ -1,0 +1,202 @@
+export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080"
+
+export type User = {
+  id: string
+  /** The GitHub username, or the email address of anyone else. */
+  userName: string
+  displayName: string
+  avatarUrl: string | null
+  provider: "GITHUB" | "GOOGLE" | "EMAIL"
+  admin: boolean
+}
+export type LoginOption = { url: string; configured: boolean }
+/** passwordReset is false when DevPilot cannot send emails to users yet. */
+export type LoginInfo = { github: LoginOption; google: LoginOption; passwordReset: boolean }
+
+export type SignUp = { name: string; email: string; password: string }
+
+/** Questions, tokens and cost are for the current month. */
+export type AdminUser = User & {
+  /** The permanent id at GitHub or Google. People who use a password have none. */
+  providerId: string | null
+  active: boolean
+  createdAt: string
+  lastLoginAt: string | null
+  repos: number
+  questions: number
+  geminiTokens: number
+  openAiTokens: number
+  openAiUsd: number
+}
+export type HelpMessage = {
+  id: string
+  userName: string
+  displayName: string
+  email: string
+  message: string
+  emailed: boolean
+  resolved: boolean
+  createdAt: string
+}
+
+/** The backend sends this instead of a message when the admin has deactivated the account. */
+export const DEACTIVATED = "account_deactivated"
+/** Sent after a Google login when the email address already has a password account. */
+export const EMAIL_TAKEN = "email_taken"
+export type Usage = { month: string; spentUsd: number; limitUsd: number }
+
+export type RepoStatus = "PENDING" | "DOWNLOADING" | "INDEXING" | "READY" | "FAILED"
+export type Repo = {
+  id: string
+  owner: string
+  name: string
+  description: string | null
+  language: string | null
+  stars: number
+  commitSha: string | null
+  status: RepoStatus
+  errorMessage: string | null
+  fileCount: number
+  totalChunks: number
+  indexedChunks: number
+  truncated: boolean
+}
+
+export type Conversation = { id: string; title: string; updatedAt: string }
+export type RepoFile = { path: string; lines: number }
+export type Source = {
+  path: string
+  startLine: number
+  endLine: number
+  url: string
+  /** The first lines of this part. Answers saved by older versions don't have it. */
+  code: string | null
+}
+export type Message = {
+  id: string
+  role: "USER" | "ASSISTANT"
+  content: string
+  sources: Source[]
+}
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+    /** True when this chat is full but a new one will work. */
+    public startNewChat = false
+  ) {
+    super(message)
+  }
+}
+
+export function isRunning(repo: Repo) {
+  return repo.status === "PENDING" || repo.status === "DOWNLOADING" || repo.status === "INDEXING"
+}
+
+async function send(path: string, init: RequestInit = {}): Promise<Response> {
+  let response: Response
+  try {
+    response = await fetch(API_URL + path, {
+      ...init,
+      credentials: "include",
+      headers: init.body ? { "Content-Type": "application/json" } : undefined,
+    })
+  } catch (error) {
+    if (init.signal?.aborted) throw error
+    throw new ApiError(0, "Cannot reach the DevPilot server. Check that the backend is running.")
+  }
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    const fieldError = body?.fieldErrors && Object.values(body.fieldErrors)[0]
+    const fallback = response.status === 401 ? "Please log in again." : "Something went wrong."
+    throw new ApiError(response.status, String(fieldError || body?.message || fallback))
+  }
+  return response
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await send(path, init)
+  return response.status === 204 ? (undefined as T) : response.json()
+}
+
+const post = <T>(path: string, body?: unknown) =>
+  request<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) })
+const remove = (path: string) => request<void>(path, { method: "DELETE" })
+
+export const api = {
+  loginInfo: () => request<LoginInfo>("/api/auth/login-url"),
+  me: () => request<User>("/api/auth/me"),
+  /** Gives a pendingId when the email address must be verified first. */
+  signUp: (body: SignUp) => post<User | { pendingId: string }>("/api/auth/password/signup", body),
+  verifyEmail: (body: { id: string; code: string }) => post<User>("/api/auth/password/verify", body),
+  logIn: (body: { email: string; password: string }) => post<User>("/api/auth/password/login", body),
+  forgotPassword: (email: string) => post<void>("/api/auth/password/forgot", { email }),
+  resetPassword: (body: { token: string; password: string }) => post<void>("/api/auth/password/reset", body),
+  logout: () => post<void>("/api/auth/logout"),
+  sendHelp: (body: { email: string; message: string }) => post<void>("/api/help", body),
+  adminUsers: () => request<AdminUser[]>("/api/admin/users"),
+  setUserActive: (id: string, active: boolean) =>
+    post<void>(`/api/admin/users/${id}/${active ? "activate" : "deactivate"}`),
+  passwordLink: (id: string) => post<{ url: string }>(`/api/admin/users/${id}/reset-link`),
+  deleteUser: (id: string) => remove(`/api/admin/users/${id}`),
+  helpMessages: () => request<HelpMessage[]>("/api/admin/help"),
+  setHelpResolved: (id: string, resolved: boolean) =>
+    post<void>(`/api/admin/help/${id}/${resolved ? "resolve" : "reopen"}`),
+  userCount: () => request<{ users: number }>("/api/user-count"),
+  usage: () => request<Usage>("/api/admin/usage"),
+  repos: () => request<Repo[]>("/api/repos"),
+  repo: (id: string) => request<Repo>(`/api/repos/${id}`),
+  files: (id: string) => request<RepoFile[]>(`/api/repos/${id}/files`),
+  addRepo: (url: string) => post<Repo>("/api/repos", { url }),
+  reindexRepo: (id: string) => post<Repo>(`/api/repos/${id}/reindex`),
+  deleteRepo: (id: string) => remove(`/api/repos/${id}`),
+  conversations: (repoId: string) => request<Conversation[]>(`/api/repos/${repoId}/conversations`),
+  messages: (id: string) => request<Message[]>(`/api/conversations/${id}/messages`),
+  deleteConversation: (id: string) => remove(`/api/conversations/${id}`),
+}
+
+export type AskEvents = {
+  onConversation: (conversation: Conversation) => void
+  onSources: (sources: Source[]) => void
+  onText: (text: string) => void
+}
+
+/** Sends a question and reads the streamed answer. Returns the saved answer. */
+export async function ask(
+  repoId: string,
+  body: { conversationId: string | null; question: string },
+  events: AskEvents,
+  signal: AbortSignal
+): Promise<Message> {
+  const response = await send(`/api/repos/${repoId}/ask`, {
+    method: "POST",
+    body: JSON.stringify(body),
+    signal,
+  })
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
+  let buffer = ""
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += value
+    const blocks = buffer.split("\n\n")
+    buffer = blocks.pop() ?? ""
+    for (const block of blocks) {
+      let event = ""
+      let data = ""
+      for (const line of block.split("\n")) {
+        if (line.startsWith("event:")) event = line.slice(6).trim()
+        else if (line.startsWith("data:")) data += line.slice(5)
+      }
+      if (!data) continue
+      const payload = JSON.parse(data)
+      if (event === "conversation") events.onConversation(payload)
+      else if (event === "sources") events.onSources(payload)
+      else if (event === "text") events.onText(payload.text)
+      else if (event === "done") return payload
+      else if (event === "error") throw new ApiError(502, payload.message, payload.startNewChat)
+    }
+  }
+  throw new ApiError(0, "The connection closed before the answer was finished.")
+}
