@@ -24,7 +24,7 @@ public final class AiErrors {
         int status = failure.statusCode();
         // Gemini answers 400 when the key is wrong.
         if (status == 401 || status == 403 || status == 400 && GeminiLimits.text(failure).contains("API key")) {
-            return new ApiException(HttpStatus.BAD_GATEWAY, "The %s API key is missing or not valid. Check %s in demo/.env."
+            return new ApiException(HttpStatus.BAD_GATEWAY, "The %s API key is missing or not valid. Check %s in backend/.env."
                     .formatted(name, provider.keyName), error);
         }
         if (status == 429) {
