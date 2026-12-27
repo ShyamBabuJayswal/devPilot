@@ -2,8 +2,8 @@
 
 Paste a public GitHub repo link, then ask questions about its code. Answers link to the files they are based on.
 
-- `demo/`: backend (Spring Boot 4, Java 21 or newer, Spring AI)
-- `client/`: frontend (Next.js 16)
+- `backend/`: API (Spring Boot 4, Java 21 or newer, Spring AI)
+- `frontend/`: website (Next.js 16)
 - `docker-compose.yaml`: Postgres with pgvector
 
 ## One-time setup
@@ -21,17 +21,17 @@ Paste a public GitHub repo link, then ask questions about its code. Answers link
    with the redirect URI `http://localhost:8080/login/oauth2/code/google`. The Google button appears once
    `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set.
 6. **Emails from your own Gmail (optional, free, up to 100 a day).** They carry the code that verifies a new email
-   address, "Forgot password" links, and help messages to you. In `demo`, run `save-key.ps1 gmail`: it copies the code
+   address, "Forgot password" links, and help messages to you. In `backend`, run `save-key.ps1 gmail`: it copies the code
    of `gmail-mailer.gs`, which you paste at <https://script.google.com/create>, allow with **Run**, and deploy as a
    **Web app** (execute as **Me**, access **Anyone**). Copy the web app URL and the script saves it.
    Without email, people can still sign up, but their address is not checked, and the admin page has a
    **Reset password** button that makes a link to send them.
 7. **Emails through Resend instead (optional).** Verify your own domain at Resend, then set `RESEND_API_KEY`,
    `MAIL_FROM` and `HELP_EMAIL`. Without a domain, Resend only sends to the address of your Resend account.
-8. **Private settings.** Open `demo/.env` (copy `demo/.env.example` if it does not exist) and fill in the values.
+8. **Private settings.** Open `backend/.env` (copy `backend/.env.example` if it does not exist) and fill in the values.
    `TOKEN_ENCRYPTION_KEY` needs at least 32 random characters. If you change it later, everyone has to log in again.
 
-`demo/.env` holds secrets. Git ignores it. Do not share it.
+`backend/.env` holds secrets. Git ignores it. Do not share it.
 
 ## Start the app
 
@@ -44,13 +44,13 @@ docker compose up -d
 Backend, in one terminal (needs JDK 21 or newer; change the path if yours is different):
 
 ```powershell
-$env:JAVA_HOME = "C:\Program Files\Java\jdk-25.0.2"; cd demo; .\mvnw.cmd spring-boot:run
+$env:JAVA_HOME = "C:\Program Files\Java\jdk-25.0.2"; cd backend; .\mvnw.cmd spring-boot:run
 ```
 
 Frontend, in a second terminal:
 
 ```powershell
-cd client; npm install; npm run dev
+cd frontend; npm install; npm run dev
 ```
 
 Open <http://localhost:3000>.
@@ -60,11 +60,11 @@ Open <http://localhost:3000>.
 The backend tests need Docker running. They use a temporary database and never call Gemini or OpenAI.
 
 ```powershell
-cd demo; .\mvnw.cmd test
+cd backend; .\mvnw.cmd test
 ```
 
 ```powershell
-cd client; npm run lint; npm run build
+cd frontend; npm run lint; npm run build
 ```
 
 ## Which AI is used
@@ -76,14 +76,14 @@ To save a key without showing it, run this and then copy the key (`github`, `goo
 `openai`, `database` or `email`):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File demo\save-key.ps1 gemini
+powershell -ExecutionPolicy Bypass -File backend\save-key.ps1 gemini
 ```
 
 ## Monthly spending limit
 
 The backend stops calling OpenAI when its estimated cost for the calendar month (UTC) reaches `MONTHLY_LIMIT_USD`
-in `demo/.env`. The limit is shared by all users. The estimate uses the prices in
-`demo/src/main/resources/application.properties`, so update them if OpenAI's prices or your models change.
+in `backend/.env`. The limit is shared by all users. The estimate uses the prices in
+`backend/src/main/resources/application.properties`, so update them if OpenAI's prices or your models change.
 
 ## Contributing
 

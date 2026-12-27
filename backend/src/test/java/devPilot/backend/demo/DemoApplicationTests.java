@@ -76,6 +76,7 @@ import reactor.core.publisher.Flux;
         "spring.config.import=",
         "app.encryption-key=test-key-that-is-at-least-32-characters",
         "app.admin.github-id=1",
+        "app.mail.script-url=",
         "app.mail.api-key=test-mail-key",
         "app.mail.to=owner@example.com",
         "app.mail.from=DevPilot <hello@example.com>",
