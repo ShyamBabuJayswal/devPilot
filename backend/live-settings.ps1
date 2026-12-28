@@ -1,8 +1,16 @@
 # Prepares the settings for the online version. Keys stay in .env and on your clipboard, and are never shown.
 # Usage: live-settings.ps1 github   saves the online GitHub login
+#                                  (optional, only to also keep the login on your own computer)
 #        live-settings.ps1 render   copies the settings of the backend, to paste in Render
 #        live-settings.ps1 vercel   copies the settings of the website, to paste in Vercel
-param([Parameter(Mandatory)][ValidateSet('github', 'render', 'vercel')][string]$Step, [string]$File = "$PSScriptRoot\.env")
+param([Parameter(Mandatory)][ValidateSet('github', 'render', 'vercel')][string]$Step, [string]$File)
+
+# Set here, because Windows PowerShell does not know the script's folder yet in the line above.
+if (-not $File) { $File = Join-Path $PSScriptRoot '.env' }
+if (-not (Test-Path $File)) {
+    Write-Host "There is no settings file at $File" -ForegroundColor Yellow
+    exit 1
+}
 
 function Wait-Copied([string]$Pattern, [string]$Text) {
     Write-Host $Text
@@ -64,15 +72,13 @@ if (-not $settings.LIVE_PROXY_KEY) {
 if ($Step -eq 'render') {
     $site = Read-Site 'LIVE_WEBSITE' 'Type the address of the website, like https://devpilot.vercel.app' '^https://[a-z0-9.-]+$'
     $settings = Read-Settings
-    if (-not $settings.LIVE_GITHUB_CLIENT_SECRET) {
-        Write-Host 'First run: live-settings.ps1 github' -ForegroundColor Yellow
-        exit 1
-    }
+    # Without a GitHub app of its own, the online version uses the one from GITHUB_CLIENT_ID.
+    $github = if ($settings.LIVE_GITHUB_CLIENT_SECRET) { 'LIVE_GITHUB' } else { 'GITHUB' }
     $lines = @(foreach ($name in 'DB_URL', 'DB_USERNAME', 'DB_PASSWORD', 'ADMIN_GITHUB_ID', 'MAIL_SCRIPT_URL',
             'MAIL_SCRIPT_SECRET', 'HELP_EMAIL', 'GEMINI_API_KEY', 'OPENAI_API_KEY', 'TOKEN_ENCRYPTION_KEY', 'MONTHLY_LIMIT_USD') {
         if ($settings[$name] -and $settings[$name] -ne 'not-configured') { "$name=$($settings[$name])" }
     })
-    $lines += "GITHUB_CLIENT_ID=$($settings.LIVE_GITHUB_CLIENT_ID)", "GITHUB_CLIENT_SECRET=$($settings.LIVE_GITHUB_CLIENT_SECRET)",
+    $lines += "GITHUB_CLIENT_ID=$($settings["${github}_CLIENT_ID"])", "GITHUB_CLIENT_SECRET=$($settings["${github}_CLIENT_SECRET"])",
         "PROXY_KEY=$($settings.LIVE_PROXY_KEY)", "FRONTEND_URL=$site", 'COOKIE_SECURE=true',
         "LOGIN_CALLBACK=$site/login/oauth2/code/{registrationId}"
     $where = 'Render, under Environment, with "Add from .env"'
