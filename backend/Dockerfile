@@ -1,10 +1,10 @@
-FROM eclipse-temurin:25-jdk AS build
+FROM maven:3.9.16-eclipse-temurin-25 AS build
 WORKDIR /build
-COPY mvnw pom.xml ./
-COPY .mvn .mvn
-RUN ./mvnw -B -q dependency:go-offline
+COPY pom.xml ./
 COPY src src
-RUN ./mvnw -B -q package -DskipTests \
+# Maven's own server often refuses shared build servers (error 429), so Google's copy of it is asked first.
+RUN echo '<settings><mirrors><mirror><id>google</id><mirrorOf>central</mirrorOf><url>https://maven-central.storage-download.googleapis.com/maven2/</url></mirror></mirrors></settings>' > google.xml \
+    && (mvn -B -q -s google.xml package -DskipTests || mvn -B -q package -DskipTests) \
     && java -Djarmode=tools -jar target/*.jar extract --destination /app \
     && mv /app/*.jar /app/app.jar
 
