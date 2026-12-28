@@ -1,11 +1,14 @@
 package devPilot.backend.services;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
 import devPilot.backend.dto.Dtos.FileView;
 import devPilot.backend.entity.CodeRepo;
 import devPilot.backend.entity.RepoStatus;
+import devPilot.backend.entity.User;
 import devPilot.backend.exceptions.ApiException;
 import devPilot.backend.exceptions.NotFoundException;
 import devPilot.backend.github.GithubClient;
@@ -14,6 +17,7 @@ import devPilot.backend.rag.ChunkStore;
 import devPilot.backend.repository.ChatMessageRepository;
 import devPilot.backend.repository.CodeRepoRepository;
 import devPilot.backend.repository.ConversationRepository;
+import devPilot.backend.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -25,11 +29,13 @@ import org.springframework.transaction.annotation.Transactional;
 public class RepoService {
     /** The most files the 3D view can show. */
     private static final int MAX_FILES = 240;
+    private static final Duration TIME_BETWEEN_REPOS = Duration.ofDays(1);
 
     private final CodeRepoRepository repos;
     private final ConversationRepository conversations;
     private final ChatMessageRepository messages;
     private final UserService users;
+    private final UserRepository userRepository;
     private final GithubClient github;
     private final IndexingService indexing;
     private final ChunkStore chunks;
@@ -57,6 +63,7 @@ public class RepoService {
             throw alreadyAdded();
         }
         String sha = github.latestCommit(info, token);
+        claimNewRepo(userId);
         CodeRepo repo;
         try {
             repo = repos.save(CodeRepo.builder()
@@ -95,6 +102,20 @@ public class RepoService {
         messages.deleteByRepo(repoId);
         conversations.deleteByRepo(repoId);
         repos.delete(repo); // The database removes its chunks too.
+    }
+
+    /** Everyone shares the free AI limit, so each user may add one new repo a day. The admin may add more. */
+    private void claimNewRepo(UUID userId) {
+        User user = users.requiredById(userId);
+        Instant now = Instant.now();
+        if (users.isAdmin(user) || userRepository.claimNewRepo(userId, now, now.minus(TIME_BETWEEN_REPOS)) > 0) {
+            return;
+        }
+        Instant last = users.requiredById(userId).getLastRepoAddedAt();
+        long minutes = last == null ? 0 : Duration.between(now, last.plus(TIME_BETWEEN_REPOS)).toMinutes();
+        long hours = Math.max(1, (minutes + 59) / 60);
+        throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "You can add one new repo a day. Try again in "
+                + (hours == 1 ? "1 hour" : hours + " hours") + ".");
     }
 
     private String token(UUID userId) {

@@ -64,6 +64,10 @@ public class User {
     @Column(name = "last_login_at")
     private Instant lastLoginAt;
 
+    /** Everyone shares the free AI limit, so each user may add one new repo a day. */
+    @Column(name = "last_repo_added_at")
+    private Instant lastRepoAddedAt;
+
     /** True only while the login that created this account is being handled. */
     @Transient
     private boolean newAccount;

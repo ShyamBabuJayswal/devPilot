@@ -40,6 +40,19 @@ class CodeChunkerTests {
     }
 
     @Test
+    void joinsAShortRestToTheChunkBeforeIt() {
+        String text = IntStream.rangeClosed(1, 110).mapToObj(i -> "line " + i).collect(Collectors.joining("\n"));
+        assertThat(chunker.split("a.txt", text)).singleElement()
+                .satisfies(chunk -> assertThat(chunk.endLine()).isEqualTo(110));
+    }
+
+    @Test
+    void leavesOutWhatAnEmbeddingDoesNotNeed() {
+        CodeChunk chunk = new CodeChunk("A.java", 1, 5, "class A {\n\n    int  size() {\n        return 1;\n    }\n}");
+        assertThat(chunk.embeddingText()).isEqualTo("File: A.java\nclass A {\nint size() {\nreturn 1;");
+    }
+
+    @Test
     void ignoresBlankFiles() {
         assertThat(chunker.split("a.txt", "\n \n")).isEmpty();
     }

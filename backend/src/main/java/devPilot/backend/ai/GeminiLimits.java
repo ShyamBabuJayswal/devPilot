@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -12,11 +13,12 @@ import com.openai.errors.OpenAIServiceException;
 import devPilot.backend.entity.AiProvider;
 import devPilot.backend.exceptions.ApiException;
 import lombok.RequiredArgsConstructor;
+import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.stereotype.Component;
 
 /**
  * Waits when Gemini's free limit per minute is reached, and remembers when a limit is used up so that
- * OpenAI can take over. Chat and embeddings have separate limits.
+ * another model can take over. Each Gemini model has a limit of its own.
  */
 @Component
 @RequiredArgsConstructor
@@ -30,8 +32,10 @@ public class GeminiLimits {
 
     public enum Use { CHAT, EMBEDDING }
 
+    private enum Model { CHAT, BACKUP_CHAT, EMBEDDING }
+
     private final AiModels models;
-    private final java.util.Map<Use, Instant> usedUpUntil = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Map<Model, Instant> usedUpUntil = new java.util.concurrent.ConcurrentHashMap<>();
 
     /** The provider to start new work with. */
     public AiProvider choose(Use use) {
@@ -42,14 +46,37 @@ public class GeminiLimits {
         return models.configured(AiProvider.OPENAI) || !gemini ? AiProvider.OPENAI : AiProvider.GEMINI;
     }
 
+    /** For chats, true only when the backup model is used up too. */
     public boolean usedUp(Use use) {
-        Instant until = usedUpUntil.get(use);
+        return use == Use.EMBEDDING ? usedUp(Model.EMBEDDING) : usedUp(Model.CHAT) && usedUp(Model.BACKUP_CHAT);
+    }
+
+    private boolean usedUp(Model model) {
+        Instant until = usedUpUntil.get(model);
         return until != null && Instant.now().isBefore(until);
     }
 
+    public <T> T embed(int maxWaits, Duration longestWait, Supplier<T> request) {
+        return call(Model.EMBEDDING, maxWaits, longestWait, request);
+    }
+
+    /** Asks the first chat model. When it is at its limit or overloaded, the backup answers without a wait. */
+    public <T> T chat(int maxWaits, Duration longestWait, Function<ChatModel, T> request) {
+        try {
+            return call(Model.CHAT, 0, longestWait, () -> request.apply(models.chat(AiProvider.GEMINI)));
+        } catch (RuntimeException ex) {
+            OpenAIServiceException error = serviceError(ex);
+            boolean overloaded = !(ex instanceof ApiException) && error != null && error.statusCode() == 503;
+            if (!(ex instanceof GeminiLimitException) && !overloaded) {
+                throw ex;
+            }
+        }
+        return call(Model.BACKUP_CHAT, maxWaits, longestWait, () -> request.apply(models.geminiBackupChat()));
+    }
+
     /** Runs a Gemini request, waiting and trying again up to maxWaits times. */
-    public <T> T call(Use use, int maxWaits, Duration longestWait, Supplier<T> request) {
-        if (usedUp(use)) {
+    private <T> T call(Model model, int maxWaits, Duration longestWait, Supplier<T> request) {
+        if (usedUp(model)) {
             throw new GeminiLimitException(null);
         }
         for (int waits = 0; ; waits++) {
@@ -68,7 +95,7 @@ public class GeminiLimits {
                 if (!daily && waits < maxWaits) {
                     sleep(waitTime(text(error), longestWait));
                 } else if (limited) {
-                    usedUpUntil.put(use, daily ? nextReset() : Instant.now().plus(SHORT_BREAK));
+                    usedUpUntil.put(model, daily ? nextReset() : Instant.now().plus(SHORT_BREAK));
                     throw new GeminiLimitException(ex);
                 } else {
                     throw ex;

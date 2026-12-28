@@ -45,7 +45,7 @@ class MailServiceTests {
     }
 
     private static MailService with(String scriptUrl, String apiKey) {
-        return new MailService(new AppProperties(null, null, null, null, null, null, null, null,
+        return new MailService(new AppProperties(null, null, false, null, null, null, null, null, null, null,
                 new AppProperties.Mail(scriptUrl, "the-secret", "http://127.0.0.1:1/", apiKey,
                         "DevPilot <onboarding@resend.dev>", "")), JsonMapper.builder().build());
     }

@@ -34,7 +34,7 @@ function statusText(repo: Repo) {
     case "READY":
       return (
         [repo.language, `${repo.fileCount} files`].filter(Boolean).join(", ") +
-        (repo.truncated ? ". Some large files were skipped" : "")
+        (repo.truncated ? ". Too large to read completely, so the most useful files were read" : "")
       )
   }
 }

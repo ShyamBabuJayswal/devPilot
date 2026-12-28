@@ -67,10 +67,27 @@ cd backend; .\mvnw.cmd test
 cd frontend; npm run lint; npm run build
 ```
 
+## Put it online
+
+The website runs on Vercel, the backend on Render (from `backend/Dockerfile`) and the database on Neon. All three have a
+free plan. Visitors only talk to the website, and `frontend/proxy.ts` passes requests on to the backend. The backend
+refuses everything else, because only the website knows the `PROXY_KEY`.
+
+`backend/live-settings.ps1` copies the settings for each host without showing them (`github`, `render`, `vercel`). The
+online version needs a GitHub OAuth app of its own, with the callback
+`https://YOUR-WEBSITE/login/oauth2/code/github`.
+
+A free Render server sleeps after 15 minutes without a visit and needs about 3 minutes to start again. The website waits
+for it and says so.
+
 ## Which AI is used
 
-Gemini is used until its free limit is reached. Then the open chat asks the user to start a new chat, and new chats use
+Gemini is used until its free limit is reached. A second Gemini model then answers in the same chat. When that one is
+used up too, the open chat asks the user to start a new chat, and new chats use
 OpenAI if there is a key for it. Gemini is used again when its limit resets. A repo's embeddings come from one AI only.
+
+All users share the free limits. So a repo is read up to 800 chunks, the most useful files first, and each user can add
+one new repo a day (the admin can add more). Code that has been read before is not sent again.
 
 To save a key without showing it, run this and then copy the key (`github`, `google`, `gmail`, `gemini`,
 `openai`, `database` or `email`):
