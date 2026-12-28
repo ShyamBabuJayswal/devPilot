@@ -139,7 +139,8 @@ public class GithubClient {
                         throw new BadRequestException("This repo is too large to index");
                     }
                 }
-                if (content == null || FileFilter.looksBinary(content)) {
+                if (content == null || FileFilter.looksBinary(content)
+                        || FileFilter.looksLikeData(path, content.length)) {
                     continue;
                 }
                 if (content.length > maxBytes) {

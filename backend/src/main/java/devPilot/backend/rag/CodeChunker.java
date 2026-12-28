@@ -8,9 +8,12 @@ import org.springframework.stereotype.Component;
 /** Splits a file into overlapping groups of whole lines. */
 @Component
 public class CodeChunker {
-    static final int MAX_LINES = 70;
-    static final int MAX_CHARS = 2800;
-    static final int OVERLAP_LINES = 8;
+    static final int MAX_LINES = 100;
+    static final int MAX_CHARS = 3600;
+    static final int OVERLAP_LINES = 5;
+    /** A shorter rest of a file joins the chunk before it. */
+    static final int MIN_REST_LINES = 20;
+    static final int MIN_REST_CHARS = 700;
 
     public List<CodeChunk> split(String path, String text) {
         String[] lines = text.split("\\R", -1);
@@ -27,6 +30,11 @@ public class CodeChunker {
                 content.append(line).append('\n');
                 end++;
             }
+            if (isShortRest(lines, end)) {
+                for (; end < lines.length; end++) {
+                    content.append(lines[end]).append('\n');
+                }
+            }
             if (!content.toString().isBlank()) {
                 chunks.add(new CodeChunk(path, start + 1, end, content.toString().stripTrailing()));
             }
@@ -36,6 +44,17 @@ public class CodeChunker {
             start = Math.max(start + 1, end - OVERLAP_LINES);
         }
         return chunks;
+    }
+
+    private static boolean isShortRest(String[] lines, int from) {
+        if (lines.length - from > MIN_REST_LINES) {
+            return false;
+        }
+        int characters = 0;
+        for (int i = from; i < lines.length; i++) {
+            characters += lines[i].length() + 1;
+        }
+        return characters <= MIN_REST_CHARS;
     }
 
     /** Very long lines are usually data or minified code. */

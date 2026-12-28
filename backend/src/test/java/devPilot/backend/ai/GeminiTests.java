@@ -31,6 +31,8 @@ class GeminiTests {
     private volatile int failures;
     private volatile String failure;
     private volatile int failureStatus = 429;
+    /** Only this model fails, or every model when empty. */
+    private volatile String failingModel = "";
 
     @BeforeEach
     void start() throws Exception {
@@ -38,7 +40,7 @@ class GeminiTests {
         server.createContext("/", exchange -> {
             lastBody = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             lastPath = exchange.getRequestURI().getPath();
-            boolean fail = requests.incrementAndGet() <= failures;
+            boolean fail = requests.incrementAndGet() <= failures && lastBody.contains(failingModel);
             boolean chat = lastPath.endsWith("/chat/completions");
             String body = fail ? failure : chat ? """
                     data: {"id":"1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"Hello"}}]}
@@ -81,12 +83,38 @@ class GeminiTests {
     }
 
     @Test
-    void waitsForTheLimitPerMinute() {
+    void theBackupModelAnswersWithoutAWaitWhenTheFirstIsAtItsLimit() {
+        failures = 100;
+        failingModel = "\"gemini-test\"";
+        for (String limit : List.of("PerMinute", "PerDay")) {
+            failure = LIMIT.formatted(limit);
+            requests.set(0);
+            GeminiLimits limits = limits("sk-test");
+            assertThat(chat(limits)).isEqualTo("Hello there");
+            assertThat(lastBody).contains("gemini-backup");
+            assertThat(chat(limits)).isEqualTo("Hello there");
+            assertThat(requests).hasValue(3); // The first model is not asked again.
+            assertThat(limits.choose(GeminiLimits.Use.CHAT)).isEqualTo(AiProvider.GEMINI);
+        }
+    }
+
+    @Test
+    void theBackupModelAnswersWhenTheFirstIsOverloaded() {
         failures = 1;
+        failureStatus = 503;
+        failure = "[{\"error\":{\"code\":503,\"message\":\"The model is overloaded.\"}}]";
+        GeminiLimits limits = limits("not-configured");
+        assertThat(chat(limits)).isEqualTo("Hello there");
+        assertThat(lastBody).contains("gemini-backup");
+    }
+
+    @Test
+    void waitsForTheLimitPerMinute() {
+        failures = 2;
         failure = LIMIT.formatted("PerMinute");
         GeminiLimits limits = limits("not-configured");
         assertThat(chat(limits)).isEqualTo("Hello there");
-        assertThat(requests).hasValue(2);
+        assertThat(requests).hasValue(3);
         assertThat(limits.usedUp(GeminiLimits.Use.CHAT)).isFalse();
     }
 
@@ -98,7 +126,7 @@ class GeminiTests {
         assertThat(limits.choose(GeminiLimits.Use.CHAT)).isEqualTo(AiProvider.GEMINI);
         assertThatThrownBy(() -> chat(limits)).isInstanceOf(GeminiLimitException.class);
         assertThatThrownBy(() -> chat(limits)).isInstanceOf(GeminiLimitException.class);
-        assertThat(requests).hasValue(1);
+        assertThat(requests).hasValue(2); // One for each model.
         assertThat(limits.choose(GeminiLimits.Use.CHAT)).isEqualTo(AiProvider.OPENAI);
         assertThat(limits.choose(GeminiLimits.Use.EMBEDDING)).isEqualTo(AiProvider.GEMINI);
     }
@@ -113,8 +141,8 @@ class GeminiTests {
     }
 
     private String chat(GeminiLimits limits) {
-        return limits.call(GeminiLimits.Use.CHAT, 1, Duration.ofSeconds(2), () ->
-                models("not-configured").chat(AiProvider.GEMINI).stream(new Prompt("Hi")).toStream()
+        return limits.chat(1, Duration.ofSeconds(2), model ->
+                model.stream(new Prompt("Hi")).toStream()
                         .map(r -> r.getResult() == null ? "" : r.getResult().getOutput().getText())
                         .filter(java.util.Objects::nonNull).collect(Collectors.joining()));
     }
@@ -126,6 +154,6 @@ class GeminiTests {
     private AiModels models(String openAiKey) {
         String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/v1beta/openai/";
         return new AiModels(null, null, new AppProperties(null, null, null, null, null, null,
-                new AppProperties.Gemini("test-key", url, "gemini-test", "embedding-test", 100), null, null), openAiKey);
+                new AppProperties.Gemini("test-key", url, "gemini-test", "gemini-backup", "embedding-test", 100), null, null), openAiKey);
     }
 }

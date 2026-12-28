@@ -69,8 +69,12 @@ cd frontend; npm run lint; npm run build
 
 ## Which AI is used
 
-Gemini is used until its free limit is reached. Then the open chat asks the user to start a new chat, and new chats use
+Gemini is used until its free limit is reached. A second Gemini model then answers in the same chat. When that one is
+used up too, the open chat asks the user to start a new chat, and new chats use
 OpenAI if there is a key for it. Gemini is used again when its limit resets. A repo's embeddings come from one AI only.
+
+All users share the free limits. So a repo is read up to 800 chunks, the most useful files first, and each user can add
+one new repo a day (the admin can add more). Code that has been read before is not sent again.
 
 To save a key without showing it, run this and then copy the key (`github`, `google`, `gmail`, `gemini`,
 `openai`, `database` or `email`):

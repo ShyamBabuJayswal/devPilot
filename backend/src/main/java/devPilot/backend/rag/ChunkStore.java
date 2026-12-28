@@ -1,9 +1,12 @@
 package devPilot.backend.rag;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import devPilot.backend.dto.Dtos.FileView;
+import devPilot.backend.entity.AiProvider;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.DependsOn;
@@ -17,6 +20,8 @@ import org.springframework.stereotype.Component;
 public class ChunkStore {
     /** The size of a text-embedding-3-small vector. Gemini is asked for the same size. */
     public static final int DIMENSIONS = 1536;
+
+    private static final int MAX_REUSED = 2000;
 
     private final JdbcTemplate jdbc;
 
@@ -47,6 +52,26 @@ public class ChunkStore {
         jdbc.batchUpdate("""
                 INSERT INTO code_chunks (repo_id, path, start_line, end_line, content, embedding)
                 VALUES (?, ?, ?, ?, ?, ?::vector)""", rows);
+    }
+
+    /**
+     * Embeddings that this AI has already made for the same public repo, by embedding text. They come from this
+     * copy of the repo and from the newest finished copy of any other user.
+     */
+    public Map<String, float[]> existingEmbeddings(UUID repoId, long githubRepoId, AiProvider provider) {
+        Map<String, float[]> found = new HashMap<>();
+        jdbc.query("""
+                SELECT c.path, c.content, c.embedding::text FROM code_chunks c JOIN code_repos r ON r.id = c.repo_id
+                WHERE r.embedding_provider = ? AND (r.id = ? OR r.id = (
+                    SELECT o.id FROM code_repos o
+                    WHERE o.github_repo_id = ? AND o.id <> ? AND o.status = 'READY' AND o.embedding_provider = ?
+                    ORDER BY o.created_at DESC LIMIT 1))
+                LIMIT ?""",
+                row -> {
+                    found.put(new CodeChunk(row.getString(1), 0, 0, row.getString(2)).embeddingText(),
+                            fromVector(row.getString(3)));
+                }, provider.name(), repoId, githubRepoId, repoId, provider.name(), MAX_REUSED);
+        return found;
     }
 
     public List<CodeChunk> search(UUID repoId, float[] query, int limit) {
@@ -84,6 +109,15 @@ public class ChunkStore {
 
     public void deleteByRepo(UUID repoId) {
         jdbc.update("DELETE FROM code_chunks WHERE repo_id = ?", repoId);
+    }
+
+    private static float[] fromVector(String text) {
+        String[] parts = text.substring(1, text.length() - 1).split(",");
+        float[] values = new float[parts.length];
+        for (int i = 0; i < parts.length; i++) {
+            values[i] = Float.parseFloat(parts[i]);
+        }
+        return values;
     }
 
     private static String toVector(float[] values) {

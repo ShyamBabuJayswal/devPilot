@@ -33,8 +33,8 @@ public record AppProperties(
     public record Chat(int maxOutputTokens, int contextChunks, int historyMessages) {
     }
 
-    public record Gemini(String apiKey, String baseUrl, String chatModel, String embeddingModel,
-                         int maxOutputTokens) {
+    public record Gemini(String apiKey, String baseUrl, String chatModel, String backupChatModel,
+                         String embeddingModel, int maxOutputTokens) {
     }
 
     public record Budget(
