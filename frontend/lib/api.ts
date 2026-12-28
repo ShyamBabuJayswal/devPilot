@@ -1,3 +1,6 @@
+import { serverAwake, serverMissing, serverSeen } from "@/lib/server-awake"
+
+/** Empty online, where the website passes requests on to the server (see proxy.ts). */
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080"
 
 export type User = {
@@ -95,6 +98,10 @@ export function isRunning(repo: Repo) {
 }
 
 async function send(path: string, init: RequestInit = {}): Promise<Response> {
+  const online = API_URL === ""
+  if (online && !(await serverAwake())) {
+    throw new ApiError(0, "The server did not start. Please try again later.")
+  }
   let response: Response
   try {
     response = await fetch(API_URL + path, {
@@ -104,7 +111,15 @@ async function send(path: string, init: RequestInit = {}): Promise<Response> {
     })
   } catch (error) {
     if (init.signal?.aborted) throw error
-    throw new ApiError(0, "Cannot reach the DevPilot server. Check that the backend is running.")
+    if (online) serverMissing()
+    throw new ApiError(0, online
+      ? "Cannot reach the DevPilot server. Please try again."
+      : "Cannot reach the DevPilot server. Check that the backend is running.")
+  }
+  if (online) {
+    // These come from the host and not from the server, for example while the server starts again.
+    if ([502, 503, 504].includes(response.status)) serverMissing()
+    else serverSeen()
   }
   if (!response.ok) {
     const body = await response.json().catch(() => null)

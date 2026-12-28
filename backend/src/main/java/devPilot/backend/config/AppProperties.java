@@ -7,6 +7,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties("app")
 public record AppProperties(
         String frontendUrl,
+        String proxyKey,
+        boolean cookieSecure,
         String encryptionKey,
         Github github,
         Indexing indexing,

@@ -67,6 +67,19 @@ cd backend; .\mvnw.cmd test
 cd frontend; npm run lint; npm run build
 ```
 
+## Put it online
+
+The website runs on Vercel, the backend on Render (from `backend/Dockerfile`) and the database on Neon. All three have a
+free plan. Visitors only talk to the website, and `frontend/proxy.ts` passes requests on to the backend. The backend
+refuses everything else, because only the website knows the `PROXY_KEY`.
+
+`backend/live-settings.ps1` copies the settings for each host without showing them (`github`, `render`, `vercel`). The
+online version needs a GitHub OAuth app of its own, with the callback
+`https://YOUR-WEBSITE/login/oauth2/code/github`.
+
+A free Render server sleeps after 15 minutes without a visit and needs about 3 minutes to start again. The website waits
+for it and says so.
+
 ## Which AI is used
 
 Gemini is used until its free limit is reached. A second Gemini model then answers in the same chat. When that one is

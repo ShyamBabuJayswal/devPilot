@@ -1,5 +1,7 @@
 package devPilot.backend.security;
 
+import java.io.Serial;
+import java.io.Serializable;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.Map;
@@ -10,7 +12,11 @@ import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.oauth2.core.user.OAuth2User;
 
-public class AppUserPrinciple implements OAuth2User {
+/** Saved with the login in the database, so everything in it must be serializable. */
+public class AppUserPrinciple implements OAuth2User, Serializable {
+    @Serial
+    private static final long serialVersionUID = 1L;
+
     private final UUID id;
     private final String userName;
     private final boolean newAccount;
