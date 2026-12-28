@@ -42,7 +42,7 @@ public class EmbeddingService {
         EmbeddingResponse response;
         if (provider == AiProvider.GEMINI) {
             try {
-                response = limits.call(GeminiLimits.Use.EMBEDDING, waits, LONGEST_WAIT,
+                response = limits.embed(waits, LONGEST_WAIT,
                         () -> models.embedding(provider).embedForResponse(texts));
             } catch (RuntimeException ex) {
                 throw AiErrors.toApiException(ex, provider);

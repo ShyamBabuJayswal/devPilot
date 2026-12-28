@@ -39,6 +39,7 @@ import devPilot.backend.security.AppUserPrinciple;
 import devPilot.backend.security.RateLimiter;
 import devPilot.backend.services.BudgetService;
 import devPilot.backend.services.UserService;
+import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -55,7 +56,6 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -109,6 +109,7 @@ class DemoApplicationTests {
     private final EmbeddingModel embeddingModel = mock(EmbeddingModel.class);
     private final ChatModel geminiChat = mock(ChatModel.class);
     private final EmbeddingModel geminiEmbedding = mock(EmbeddingModel.class);
+    private final ChatModel geminiBackupChat = mock(ChatModel.class);
 
     @Autowired MockMvc mvc;
     @Autowired UserService users;
@@ -128,7 +129,7 @@ class DemoApplicationTests {
     @BeforeEach
     void setUp() {
         jdbc.execute("TRUNCATE users, code_repos, code_chunks, conversations, chat_messages, openai_spending, "
-                + "ai_usage, help_messages, password_resets, pending_signups");
+                + "ai_usage, help_messages, password_resets, pending_signups, spring_session CASCADE");
         EMAILS.clear();
         limiter.reset();
         alice = users.upsertFromGithub(Map.of("id", 1, "login", "alice"), "alice-token", "read:user");
@@ -139,6 +140,8 @@ class DemoApplicationTests {
         when(ai.embedding(AiProvider.OPENAI)).thenReturn(embeddingModel);
         when(ai.chat(AiProvider.GEMINI)).thenReturn(geminiChat);
         when(ai.embedding(AiProvider.GEMINI)).thenReturn(geminiEmbedding);
+        when(ai.geminiBackupChat()).thenReturn(geminiBackupChat);
+        when(geminiBackupChat.stream(any(Prompt.class))).thenReturn(Flux.error(dailyLimit()));
         embeds(embeddingModel);
         embeds(geminiEmbedding);
     }
@@ -163,13 +166,17 @@ class DemoApplicationTests {
 
     @Test
     void signsUpAndLogsInWithAPassword() throws Exception {
-        MockHttpSession session = session(signUp(
+        Cookie session = session(signUp(
                 "{'name':' Fay ','email':' Fay@Example.com ','password':'correct horse'}")
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.provider").value("EMAIL"))
                 .andExpect(jsonPath("$.displayName").value("Fay")).andExpect(jsonPath("$.admin").value(false)));
-        mvc.perform(get("/api/auth/me").session(session)).andExpect(status().isOk())
+        mvc.perform(get("/api/auth/me").cookie(session)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.userName").value("fay@example.com"));
-        mvc.perform(get("/api/admin/users").session(session)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/admin/users").cookie(session)).andExpect(status().isForbidden());
+        // Kept in the database, so a restart of the server does not log anyone out.
+        assertThat(session.isHttpOnly()).isTrue();
+        assertThat(session.getAttribute("SameSite")).isEqualToIgnoringCase("lax");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM spring_session", Long.class)).isEqualTo(1);
         String hash = userRepository.findByEmail("fay@example.com").orElseThrow().getPasswordHash();
         assertThat(hash).startsWith("$2").doesNotContain("horse");
 
@@ -192,6 +199,13 @@ class DemoApplicationTests {
             password("signup", bad).andExpect(status().isBadRequest());
         }
         assertThat(userRepository.count()).isEqualTo(3);
+    }
+
+    @Test
+    void githubGetsTheAddressToComeBackTo() throws Exception {
+        assertThat(mvc.perform(get("/oauth2/authorization/github")).andExpect(status().is3xxRedirection())
+                .andReturn().getResponse().getRedirectedUrl())
+                .contains("redirect_uri=http://localhost/login/oauth2/code/github");
     }
 
     @Test
@@ -229,7 +243,7 @@ class DemoApplicationTests {
 
     @Test
     void resetsAForgottenPassword() throws Exception {
-        MockHttpSession before = session(signUp(
+        Cookie before = session(signUp(
                 "{'name':'Lee','email':'lee@example.com','password':'correct horse'}"));
         EMAILS.clear();
         password("forgot", "{'email':'nobody@example.com'}").andExpect(status().isNoContent());
@@ -247,10 +261,10 @@ class DemoApplicationTests {
         Thread.sleep(5);
         password("reset", "{'token':'" + token + "','password':'a new password'}").andExpect(status().isNoContent());
         password("reset", "{'token':'" + token + "','password':'a third password'}").andExpect(status().isBadRequest());
-        mvc.perform(get("/api/auth/me").session(before)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/auth/me").cookie(before)).andExpect(status().isUnauthorized());
         password("login", "{'email':'lee@example.com','password':'correct horse'}").andExpect(status().isBadRequest());
-        MockHttpSession after = session(password("login", "{'email':'lee@example.com','password':'a new password'}"));
-        mvc.perform(get("/api/auth/me").session(after)).andExpect(status().isOk());
+        Cookie after = session(password("login", "{'email':'lee@example.com','password':'a new password'}"));
+        mvc.perform(get("/api/auth/me").cookie(after)).andExpect(status().isOk());
     }
 
     @Test
@@ -329,8 +343,8 @@ class DemoApplicationTests {
                 .content(json.replace('\'', '"')));
     }
 
-    private static MockHttpSession session(ResultActions login) {
-        return (MockHttpSession) login.andReturn().getRequest().getSession(false);
+    private static Cookie session(ResultActions login) {
+        return login.andReturn().getResponse().getCookie("DEVPILOT_SESSION");
     }
 
     @Test
@@ -477,6 +491,72 @@ class DemoApplicationTests {
                     .contains("free Gemini limit is used up", "\"startNewChat\":false");
         }
         org.mockito.Mockito.verifyNoInteractions(chatModel);
+    }
+
+    @Test
+    void theBackupModelContinuesTheSameChat() throws Exception {
+        when(ai.configured(AiProvider.GEMINI)).thenReturn(true);
+        when(geminiChat.stream(any(Prompt.class))).thenReturn(Flux.error(dailyLimit()));
+        when(geminiBackupChat.stream(any(Prompt.class))).thenReturn(Flux.just(reply("Backup answer")));
+        CodeRepo repo = readyRepo(alice);
+        assertThat(answerTo(ask(repo, alice, null))).contains("Backup answer");
+        UUID chat = conversations.findAll().getFirst().getId();
+        assertThat(answerTo(ask(repo, alice, chat))).contains("Backup answer");
+        org.mockito.Mockito.verify(geminiChat).stream(any(Prompt.class));
+        org.mockito.Mockito.verifyNoInteractions(chatModel);
+    }
+
+    @Test
+    void eachUserAddsOneNewRepoADay() throws Exception {
+        givenGithubRepo();
+        mvc.perform(addRepo(bob, "demo")).andExpect(status().isAccepted());
+        assertThat(waitUntilFinished().getStatus()).isEqualTo(RepoStatus.READY);
+        mvc.perform(delete("/api/repos/" + repos.findAll().getFirst().getId()).with(as(bob)))
+                .andExpect(status().isNoContent());
+        mvc.perform(addRepo(bob, "demo")).andExpect(status().isTooManyRequests())
+                .andExpect(content().string(containsString("one new repo a day. Try again in 24 hours")));
+        assertThat(repos.count()).isZero();
+
+        jdbc.update("UPDATE users SET last_repo_added_at = last_repo_added_at - interval '1 day' WHERE github_id = 2");
+        mvc.perform(addRepo(bob, "demo")).andExpect(status().isAccepted());
+        waitUntilFinished();
+    }
+
+    @Test
+    void aRepoThatCannotBeUsedDoesNotCount() throws Exception {
+        givenGithubRepo();
+        when(github.download("octocat", "demo", "abc")).thenReturn(new GithubClient.Download(List.of(), false));
+        mvc.perform(addRepo(bob, "demo")).andExpect(status().isAccepted());
+        assertThat(waitUntilFinished().getErrorMessage()).contains("No code");
+        mvc.perform(delete("/api/repos/" + repos.findAll().getFirst().getId()).with(as(bob)));
+        mvc.perform(addRepo(bob, "demo")).andExpect(status().isAccepted());
+        waitUntilFinished();
+    }
+
+    @Test
+    void readsUnchangedCodeOnlyOnce() throws Exception {
+        givenGithubRepo();
+        mvc.perform(addRepo()).andExpect(status().isAccepted());
+        CodeRepo repo = waitUntilFinished();
+        mvc.perform(addRepo(bob, "demo")).andExpect(status().isAccepted());
+        long deadline = System.nanoTime() + Duration.ofSeconds(15).toNanos();
+        while (repos.findByUserIdOrderByCreatedAtDesc(bob.getId()).getFirst().getStatus() != RepoStatus.READY) {
+            assertThat(System.nanoTime()).isLessThan(deadline);
+            Thread.sleep(50);
+        }
+        org.mockito.Mockito.verify(embeddingModel, org.mockito.Mockito.times(1)).embedForResponse(anyList());
+        CodeRepo copy = repos.findByUserIdOrderByCreatedAtDesc(bob.getId()).getFirst();
+        assertThat(chunkStore.search(copy.getId(), vector(0), 1))
+                .extracting(CodeChunk::path).containsExactly("src/Login.java");
+
+        repos.delete(copy);
+        when(github.download("octocat", "demo", "abc")).thenReturn(new GithubClient.Download(List.of(
+                new GithubClient.SourceFile("README.md", "Hello, changed"),
+                new GithubClient.SourceFile("src/Login.java", "class Login {}\n// login")), false));
+        mvc.perform(post("/api/repos/" + repo.getId() + "/reindex").with(as(alice))).andExpect(status().isAccepted());
+        assertThat(waitUntilFinished().getStatus()).isEqualTo(RepoStatus.READY);
+        org.mockito.Mockito.verify(embeddingModel).embedForResponse(List.of("File: README.md\nHello, changed"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM code_chunks", Long.class)).isEqualTo(2);
     }
 
     @Test
@@ -694,14 +774,20 @@ class DemoApplicationTests {
     }
 
     private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder addRepo() {
-        return post("/api/repos").with(as(alice)).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"url\":\"https://github.com/octocat/demo\"}");
+        return addRepo(alice, "demo");
+    }
+
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder addRepo(User user, String name) {
+        return post("/api/repos").with(as(user)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"url\":\"https://github.com/octocat/" + name + "\"}");
     }
 
     private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder ask(
-            CodeRepo repo, User user, UUID conversationId) {
+            CodeRepo repo, User user, UUID conversationId) throws Exception {
+        // Logged in before asking, as in a browser.
+        Cookie login = session(mvc.perform(get("/api/auth/me").with(as(user))));
         String id = conversationId == null ? "null" : "\"" + conversationId + "\"";
-        return post("/api/repos/" + repo.getId() + "/ask").with(as(user)).contentType(MediaType.APPLICATION_JSON)
+        return post("/api/repos/" + repo.getId() + "/ask").cookie(login).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"conversationId\":" + id + ",\"question\":\"Where is login?\"}");
     }
 

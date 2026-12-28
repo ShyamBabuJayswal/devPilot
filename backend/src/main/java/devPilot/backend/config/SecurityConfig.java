@@ -1,5 +1,6 @@
 package devPilot.backend.config;
 
+import java.time.Duration;
 import java.util.List;
 
 import devPilot.backend.exceptions.DeactivatedException;
@@ -24,6 +25,8 @@ import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
+import org.springframework.session.web.http.CookieSerializer;
+import org.springframework.session.web.http.DefaultCookieSerializer;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -31,6 +34,8 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 @Configuration
 @EnableWebSecurity
 public class SecurityConfig {
+    private static final String COOKIE = "DEVPILOT_SESSION";
+    private static final Duration LOGIN_LASTS = Duration.ofDays(7);
 
     @Bean
     SecurityFilterChain securityFilterChain(
@@ -70,9 +75,22 @@ public class SecurityConfig {
                                 response.setStatus(HttpStatus.NO_CONTENT.value()))
                         .invalidateHttpSession(true)
                         .clearAuthentication(true)
-                        .deleteCookies("DEVPILOT_SESSION"));
+                        .deleteCookies(COOKIE));
 
         return http.build();
+    }
+
+    /** Scripts cannot read the login cookie, and other sites cannot send it with a POST or DELETE. */
+    @Bean
+    CookieSerializer loginCookie(AppProperties properties) {
+        DefaultCookieSerializer cookie = new DefaultCookieSerializer();
+        cookie.setCookieName(COOKIE);
+        cookie.setCookiePath("/");
+        cookie.setUseHttpOnlyCookie(true);
+        cookie.setSameSite("Lax");
+        cookie.setUseSecureCookie(properties.cookieSecure());
+        cookie.setCookieMaxAge((int) LOGIN_LASTS.toSeconds());
+        return cookie;
     }
 
     @Bean

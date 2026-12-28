@@ -173,8 +173,8 @@ public class ChatService {
     private String streamFree(List<Message> prompt, Listener listener) {
         StringBuilder answer = new StringBuilder();
         try {
-            return limits.call(GeminiLimits.Use.CHAT, 1, LONGEST_WAIT, () -> {
-                try (var responses = models.chat(AiProvider.GEMINI).stream(new Prompt(prompt)).toStream()) {
+            return limits.chat(1, LONGEST_WAIT, model -> {
+                try (var responses = model.stream(new Prompt(prompt)).toStream()) {
                     for (var iterator = responses.iterator(); iterator.hasNext(); ) {
                         String text = text(iterator.next());
                         answer.append(text);

@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils"
 import { QueryProvider } from "@/components/providers/query-provider"
 import { ThemeProvider } from "@/components/providers/theme-provider"
 import { Toaster } from "@/components/ui/toast"
+import { WakingNotice } from "@/components/app/waking-notice"
 import { World } from "@/components/world/world"
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-sans" })
@@ -28,6 +29,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
             <World />
             <Toaster>{children}</Toaster>
+            <WakingNotice />
           </ThemeProvider>
         </QueryProvider>
       </body>

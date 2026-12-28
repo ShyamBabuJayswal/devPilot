@@ -1,0 +1,6 @@
+# Only what the build needs. Private files such as .env never enter the image.
+*
+!pom.xml
+!mvnw
+!.mvn/
+!src/main/
