@@ -107,10 +107,43 @@ public final class Dtos {
         }
     }
 
-    public record ConversationView(UUID id, String title, Instant updatedAt) {
+    /** shareToken is null while the chat is not shared. */
+    public record ConversationView(UUID id, String title, Instant updatedAt, String shareToken) {
         public static ConversationView of(Conversation c) {
-            return new ConversationView(c.getId(), c.getTitle(), c.getUpdatedAt());
+            return new ConversationView(c.getId(), c.getTitle(), c.getUpdatedAt(), c.getShareToken());
         }
+    }
+
+    public record ShareLink(String token) {
+    }
+
+    /** What anyone with the link to a chat can see. It does not say whose chat it is. */
+    public record SharedChat(String title, String owner, String name, Instant sharedAt, List<MessageView> messages) {
+    }
+
+    /** A file or folder, and one sentence about it. */
+    public record Place(String path, boolean file, String text) {
+    }
+
+    /** A part of the architecture. The path is null when it is not in the repo, such as a database. */
+    public record Part(String id, String name, String path, boolean file, String text) {
+    }
+
+    /** One part that uses another. */
+    public record PartLink(String from, String to, String text) {
+    }
+
+    public record Overview(String summary, List<Place> start, List<Place> folders, List<Part> parts,
+                           List<PartLink> links) {
+    }
+
+    /** remaining is how many questions of their own this visitor can still ask today. */
+    public record DemoView(RepoView repo, List<String> questions, int perDay, int remaining) {
+    }
+
+    public record DemoRequest(
+            @NotBlank(message = "Enter a question")
+            @Size(max = 500, message = "Questions in the demo can have at most 500 characters") String question) {
     }
 
     /** An indexed file and how many lines it has. */
@@ -128,6 +161,8 @@ public final class Dtos {
     public record AskRequest(
             UUID conversationId,
             @NotBlank(message = "Enter a question")
-            @Size(max = 4000, message = "Questions can have at most 4,000 characters") String question) {
+            @Size(max = 4000, message = "Questions can have at most 4,000 characters") String question,
+            /** Lets the AI open more files before it answers. */
+            Boolean deep) {
     }
 }

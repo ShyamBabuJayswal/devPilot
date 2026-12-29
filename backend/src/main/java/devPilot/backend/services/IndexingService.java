@@ -49,6 +49,7 @@ public class IndexingService {
     private final ChunkStore chunkStore;
     private final AiModels models;
     private final GeminiLimits limits;
+    private final OverviewService overviews;
     private final AppProperties properties;
     private final ThreadPoolTaskExecutor indexingExecutor;
 
@@ -70,6 +71,7 @@ public class IndexingService {
     private void run(UUID repoId, String commitSha) {
         try {
             index(repoId, commitSha);
+            overviews.prepare(repoId);
         } catch (GeminiLimitException ex) {
             log.warn("Indexing repo {} stopped at the free limit", repoId);
             repos.markFailed(repoId, "The free AI limit is used up for now. Try again later, and it continues from here.");

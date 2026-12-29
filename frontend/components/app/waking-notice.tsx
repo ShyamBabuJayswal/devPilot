@@ -12,7 +12,7 @@ export function WakingNotice() {
       {waking && (
         <p className="rise flex max-w-md items-center gap-3 rounded-lg border bg-popover px-4 py-3 text-sm text-popover-foreground shadow-md">
           <Spinner className="size-4 shrink-0" />
-          The server was asleep and is starting again. This takes about 3 minutes, and then the page continues by itself.
+          The server was asleep and is starting again. This usually takes about a minute, and then the page continues by itself.
         </p>
       )}
     </div>

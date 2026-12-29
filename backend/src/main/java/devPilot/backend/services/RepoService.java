@@ -51,8 +51,11 @@ public class RepoService {
 
     /** The indexed files, in path order. */
     public List<FileView> files(UUID userId, UUID repoId) {
-        get(userId, repoId);
-        return chunks.files(repoId, MAX_FILES);
+        return files(get(userId, repoId));
+    }
+
+    public List<FileView> files(CodeRepo repo) {
+        return chunks.files(repo.getId(), MAX_FILES);
     }
 
     public CodeRepo add(UUID userId, String link) {
@@ -116,6 +119,11 @@ public class RepoService {
         long hours = Math.max(1, (minutes + 59) / 60);
         throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "You can add one new repo a day. Try again in "
                 + (hours == 1 ? "1 hour" : hours + " hours") + ".");
+    }
+
+    /** Reads an issue of this repo from GitHub. */
+    public GithubClient.Issue issue(UUID userId, CodeRepo repo, long number) {
+        return github.getIssue(new RepoUrl(repo.getOwner(), repo.getName()), number, token(userId));
     }
 
     private String token(UUID userId) {

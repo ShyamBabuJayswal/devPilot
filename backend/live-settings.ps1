@@ -75,7 +75,8 @@ if ($Step -eq 'render') {
     # Without a GitHub app of its own, the online version uses the one from GITHUB_CLIENT_ID.
     $github = if ($settings.LIVE_GITHUB_CLIENT_SECRET) { 'LIVE_GITHUB' } else { 'GITHUB' }
     $lines = @(foreach ($name in 'DB_URL', 'DB_USERNAME', 'DB_PASSWORD', 'ADMIN_GITHUB_ID', 'MAIL_SCRIPT_URL',
-            'MAIL_SCRIPT_SECRET', 'HELP_EMAIL', 'GEMINI_API_KEY', 'OPENAI_API_KEY', 'TOKEN_ENCRYPTION_KEY', 'MONTHLY_LIMIT_USD') {
+            'MAIL_SCRIPT_SECRET', 'HELP_EMAIL', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET',
+            'GEMINI_API_KEY', 'OPENAI_API_KEY', 'TOKEN_ENCRYPTION_KEY', 'MONTHLY_LIMIT_USD') {
         if ($settings[$name] -and $settings[$name] -ne 'not-configured') { "$name=$($settings[$name])" }
     })
     $lines += "GITHUB_CLIENT_ID=$($settings["${github}_CLIENT_ID"])", "GITHUB_CLIENT_SECRET=$($settings["${github}_CLIENT_SECRET"])",
