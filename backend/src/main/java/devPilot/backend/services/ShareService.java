@@ -27,6 +27,7 @@ public class ShareService {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final ChatService chats;
+    private final ChatHistory history;
     private final ConversationRepository conversations;
     private final CodeRepoRepository repos;
     private final UserRepository users;
@@ -34,7 +35,7 @@ public class ShareService {
     /** Shares what is in the chat now. Sharing again keeps the link and adds the newer messages. */
     public String share(UUID userId, UUID conversationId) {
         Conversation conversation = chats.get(userId, conversationId);
-        if (chats.messages(conversationId).stream().noneMatch(m -> m.role() == ChatMessage.Role.ASSISTANT)) {
+        if (history.list(conversation).stream().noneMatch(m -> m.role() == ChatMessage.Role.ASSISTANT)) {
             throw new BadRequestException("This chat has no answer to share yet");
         }
         String token = conversation.getShareToken();
@@ -59,7 +60,7 @@ public class ShareService {
             throw gone();
         }
         CodeRepo repo = repos.findById(conversation.getRepoId()).orElseThrow(ShareService::gone);
-        List<MessageView> shown = chats.messages(conversation.getId()).stream()
+        List<MessageView> shown = history.list(conversation).stream()
                 .filter(message -> !message.createdAt().isAfter(conversation.getSharedAt())).toList();
         return new SharedChat(conversation.getTitle(), repo.getOwner(), repo.getName(), conversation.getSharedAt(),
                 shown);

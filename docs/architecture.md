@@ -23,20 +23,32 @@ On your own computer the browser talks to the API directly, and there is no `PRO
 
 ## Answering a question
 
-1. `ChatService` checks the limits, and `ChunkStore` finds the 6 chunks that fit the question best.
-2. With **Dig deeper**, `DeepSearch` lets the AI open files and search again, up to 3 times.
-3. For an issue link, the title and text of the issue become part of the question.
-4. The AI gets the chunks, the last messages and the question. `AnswerStream` sends the answer to the browser as it is
-   written: `conversation`, `step`, `sources`, `text`, then `done` or `error`.
+1. `AnswerCache` looks for the same question about the same version of the repo, first in memory, then in Postgres. This
+   is only for the first question of a chat, because later ones depend on the messages before them.
+2. `ChatService` checks the limits, and `ChunkStore` finds the 6 chunks that fit the question best.
+3. `RepoAgent` asks the AI. If the code is enough, this first request is already the answer. If not, the AI replies with
+   `OPEN` or `SEARCH` lines, gets that code, and tries again, up to 3 times. With **Dig deeper**, it collects code first.
+4. For an issue link, the title and text of the issue become part of the question.
+5. The AI gets the chunks, a short count of the files and folders (`RepoFacts`), the last messages and the question.
+   `AnswerStream` sends the answer to the browser as it is written: `conversation`, `step`, `sources`, `text`, then
+   `done` or `error`.
 
 Code and issues come from strangers, so the AI is told to treat them as data and to ignore instructions in them.
+
+## Asking the database less
+
+- `ChatHistory` keeps open chats in memory for 10 minutes, and `RepoFacts` does the same for the list of files.
+- Answers are saved with the path and lines of their code, but not the code itself, which `code_chunks` already has.
+- `ChatRetention` deletes old chats when the server starts and while people use their chats, at most once an hour.
+
+Everything in memory is only a copy. When the free server restarts, it is read from Postgres again.
 
 ## Where things are
 
 | Folder in `backend/src/main/java/devPilot/backend` | What it does |
 | --- | --- |
 | `controller` | Receives requests and checks their input |
-| `services` | The rules of the app: repos, chats, demo, sharing, accounts, budget |
+| `services` | The rules of the app: repos, chats and how long they stay, answers, demo, sharing, accounts, budget |
 | `rag` | Cuts code into chunks, and stores and searches them |
 | `ai` | Gemini and OpenAI, their limits, and switching between them |
 | `github` | Links, downloads and issues |

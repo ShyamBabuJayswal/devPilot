@@ -102,6 +102,15 @@ public class ChunkStore {
                 repoId, path);
     }
 
+    /** The parts of these files, if the repo still has this version of the code. */
+    public List<CodeChunk> inVersion(UUID repoId, String commitSha, List<String> paths) {
+        return jdbc.query("""
+                SELECT c.path, c.start_line, c.end_line, c.content FROM code_chunks c JOIN code_repos r ON r.id = c.repo_id
+                WHERE r.id = ? AND r.commit_sha = ? AND c.path = ANY (?)""",
+                (row, n) -> new CodeChunk(row.getString(1), row.getInt(2), row.getInt(3), row.getString(4)),
+                repoId, commitSha, paths.toArray(String[]::new));
+    }
+
     /** The indexed file with this path, or the only one whose path ends with it. Null if there is none. */
     public String findPath(UUID repoId, String path) {
         List<String> found = jdbc.queryForList("""

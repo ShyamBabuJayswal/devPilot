@@ -13,7 +13,6 @@ import devPilot.backend.exceptions.ApiException;
 import devPilot.backend.exceptions.NotFoundException;
 import devPilot.backend.github.GithubClient;
 import devPilot.backend.github.RepoUrl;
-import devPilot.backend.rag.ChunkStore;
 import devPilot.backend.repository.ChatMessageRepository;
 import devPilot.backend.repository.CodeRepoRepository;
 import devPilot.backend.repository.ConversationRepository;
@@ -38,7 +37,7 @@ public class RepoService {
     private final UserRepository userRepository;
     private final GithubClient github;
     private final IndexingService indexing;
-    private final ChunkStore chunks;
+    private final RepoFacts facts;
 
     public List<CodeRepo> list(UUID userId) {
         return repos.findByUserIdOrderByCreatedAtDesc(userId);
@@ -55,7 +54,7 @@ public class RepoService {
     }
 
     public List<FileView> files(CodeRepo repo) {
-        return chunks.files(repo.getId(), MAX_FILES);
+        return facts.files(repo).stream().limit(MAX_FILES).toList();
     }
 
     public CodeRepo add(UUID userId, String link) {

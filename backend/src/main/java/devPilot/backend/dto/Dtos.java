@@ -107,11 +107,17 @@ public final class Dtos {
         }
     }
 
-    /** shareToken is null while the chat is not shared. */
-    public record ConversationView(UUID id, String title, Instant updatedAt, String shareToken) {
+    /** shareToken is null while the chat is not shared, and expiresAt is null while it is kept. */
+    public record ConversationView(UUID id, String title, Instant updatedAt, String shareToken, boolean kept,
+                                   Instant expiresAt) {
         public static ConversationView of(Conversation c) {
-            return new ConversationView(c.getId(), c.getTitle(), c.getUpdatedAt(), c.getShareToken());
+            return new ConversationView(c.getId(), c.getTitle(), c.getUpdatedAt(), c.getShareToken(), c.isKept(),
+                    c.isKept() ? null : c.getExpiresAt());
         }
+    }
+
+    /** next is the chat that a new one would replace, once there is no room left. */
+    public record ChatLimits(int keepDays, int chats, int maxChats, int kept, int maxKept, String next) {
     }
 
     public record ShareLink(String token) {
@@ -154,8 +160,9 @@ public final class Dtos {
     public record Source(String path, int startLine, int endLine, String url, String code) {
     }
 
+    /** saved is true when an answer was just found in the cache, and false for all older messages. */
     public record MessageView(UUID id, ChatMessage.Role role, String content, List<Source> sources,
-                              Instant createdAt) {
+                              Instant createdAt, boolean saved) {
     }
 
     public record AskRequest(
@@ -163,6 +170,8 @@ public final class Dtos {
             @NotBlank(message = "Enter a question")
             @Size(max = 4000, message = "Questions can have at most 4,000 characters") String question,
             /** Lets the AI open more files before it answers. */
-            Boolean deep) {
+            Boolean deep,
+            /** Writes the last answer of the chat again. The question is then the one it already has. */
+            Boolean again) {
     }
 }

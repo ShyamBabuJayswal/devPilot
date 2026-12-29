@@ -48,7 +48,7 @@ export function ShareButton({ repoId, chatId, busy }: { repoId: string; chatId: 
           <DialogTitle>Share this chat</DialogTitle>
           <DialogDescription>
             Anyone with the link can read the questions and answers that are here now. Your name is not shown, and
-            later messages stay private until you add them.
+            later messages stay private until you add them. The link works until the chat is deleted.
           </DialogDescription>
         </DialogHeader>
         {link && (

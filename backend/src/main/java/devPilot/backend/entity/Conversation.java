@@ -5,6 +5,7 @@ import java.util.UUID;
 
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.ColumnDefault;
 
 @Entity
 @Getter
@@ -39,6 +40,15 @@ public class Conversation {
     /** The link shows only the messages up to this moment. */
     @Column(name = "shared_at")
     private Instant sharedAt;
+
+    /** Kept chats are not deleted by themselves. */
+    @ColumnDefault("false")
+    @Column(nullable = false)
+    private boolean kept;
+
+    /** When the chat is deleted, unless it is kept. Every question moves this. */
+    @Column(name = "expires_at")
+    private Instant expiresAt;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
