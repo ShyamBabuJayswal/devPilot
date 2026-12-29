@@ -1004,4 +1004,18 @@ class DemoApplicationTests {
         values[direction] = 1;
         return values;
     }
+
+    @Test
+    void swaggerDescribesTheApiButOpensNothing() throws Exception {
+        mvc.perform(get("/swagger-ui/index.html")).andExpect(status().isOk());
+        String docs = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.info.title").value("DevPilot API"))
+                .andExpect(jsonPath("$.paths['/api/repos/{repoId}/ask'].post.summary").exists())
+                // Who is logged in comes from the session, so it is not something to fill in.
+                .andExpect(jsonPath("$.paths['/api/repos'].get.parameters").doesNotExist())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(docs).doesNotContain("AppUserPrinciple", "passwordHash");
+        mvc.perform(get("/api/repos")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/admin/users")).andExpect(status().isUnauthorized());
+    }
 }

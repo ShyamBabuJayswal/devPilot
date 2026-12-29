@@ -1,5 +1,7 @@
 package devPilot.backend.controller;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import devPilot.backend.dto.Dtos.HelpRequest;
 import devPilot.backend.dto.Dtos.LoginInfo;
 import devPilot.backend.dto.Dtos.LoginOption;
@@ -17,6 +19,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+@Tag(name = "Account", description = "The logged-in person, and what the login page offers")
 @RestController
 @RequestMapping("/api")
 @RequiredArgsConstructor
@@ -31,6 +34,7 @@ public class AuthController {
     @Value("${spring.security.oauth2.client.registration.google.client-id}")
     private String googleClientId;
 
+    @Operation(summary = "See which ways to log in are set up")
     @GetMapping("/auth/login-url")
     LoginInfo loginUrl() {
         return new LoginInfo(option("github", githubClientId), option("google", googleClientId),
@@ -41,17 +45,20 @@ public class AuthController {
         return new LoginOption("/oauth2/authorization/" + provider, !"not-configured".equals(clientId));
     }
 
+    @Operation(summary = "Get the logged-in account")
     @GetMapping("/auth/me")
     UserView me(@AuthenticationPrincipal AppUserPrinciple principal) {
         User user = users.requiredById(principal.getId());
         return UserView.of(user, users.isAdmin(user));
     }
 
+    @Operation(summary = "Count the people who use DevPilot")
     @GetMapping("/user-count")
     UserCount userCount() {
         return new UserCount(users.count());
     }
 
+    @Operation(summary = "Send a message to the admin")
     @PostMapping("/help")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void help(@AuthenticationPrincipal AppUserPrinciple principal, @Valid @RequestBody HelpRequest request) {

@@ -2,6 +2,8 @@
 
 Paste a public GitHub repo link, then ask questions about its code. Answers link to the files they are based on.
 
+**Try it:** <https://dev-pilot-pearl.vercel.app> (the free server may need about a minute to wake up)
+
 - **Demo:** anyone can ask a few questions about one repo without an account.
 - **Overview:** what a repo does, where to start reading, and a diagram of how its parts connect.
 - **Dig deeper:** the AI opens more files and searches again before it answers a hard question. This uses more tokens.
@@ -11,6 +13,7 @@ Paste a public GitHub repo link, then ask questions about its code. Answers link
 - `backend/`: API (Spring Boot 4, Java 21 or newer, Spring AI)
 - `frontend/`: website (Next.js 16)
 - `docker-compose.yaml`: Postgres with pgvector
+- [How DevPilot works](docs/architecture.md), [Contributing](CONTRIBUTING.md), [Security](SECURITY.md)
 
 ## One-time setup
 
@@ -61,6 +64,13 @@ cd frontend; npm install; npm run dev
 ```
 
 Open <http://localhost:3000>.
+
+### API documentation
+
+With the backend running, open Swagger UI at <http://localhost:8080/swagger-ui.html>. It lists every request and lets you
+try it. Log in on the website first, because both use the same login. The requests are real, so a delete deletes.
+
+Swagger UI is turned off online. Set `API_DOCS=false` to turn it off on your own computer too.
 
 ## Tests
 

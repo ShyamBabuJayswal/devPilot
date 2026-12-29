@@ -19,6 +19,7 @@ RUN install -d -o postgres /tmp/db \
     && su postgres -c "/usr/lib/postgresql/17/bin/initdb -D /tmp/db -A trust >/dev/null \
         && /usr/lib/postgresql/17/bin/pg_ctl -D /tmp/db -w -o '-c listen_addresses=127.0.0.1 -k /tmp' start >/dev/null" \
     && DB_URL=jdbc:postgresql://127.0.0.1:5432/postgres TOKEN_ENCRYPTION_KEY=only-for-this-trial-start-not-a-real-key \
+        API_DOCS=false \
         /opt/java/openjdk/bin/java -Xmx300m -XX:+UseSerialGC \
         -XX:AOTCacheOutput=app.aot -Dspring.context.exit=onRefresh -jar app.jar
 
@@ -27,6 +28,8 @@ WORKDIR /app
 COPY --from=trial /app ./
 RUN useradd --system devpilot
 USER devpilot
+# Swagger UI is for work on your own computer. Without it the server is smaller and shows less.
+ENV API_DOCS=false
 # Fits a server with 512 MB of memory and a small part of a processor.
 ENV JAVA_TOOL_OPTIONS="-Xms160m -Xmx230m -Xss512k -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:MaxMetaspaceSize=160m -XX:ReservedCodeCacheSize=48m"
 CMD ["java", "-XX:AOTCache=app.aot", "-jar", "app.jar"]
