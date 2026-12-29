@@ -93,6 +93,34 @@ public class ChunkStore {
                 question, repoId, limit);
     }
 
+    /** The parts of one file, in order. */
+    public List<CodeChunk> file(UUID repoId, String path) {
+        return jdbc.query("""
+                SELECT path, start_line, end_line, content FROM code_chunks
+                WHERE repo_id = ? AND path = ? ORDER BY start_line""",
+                (row, n) -> new CodeChunk(row.getString(1), row.getInt(2), row.getInt(3), row.getString(4)),
+                repoId, path);
+    }
+
+    /** The indexed file with this path, or the only one whose path ends with it. Null if there is none. */
+    public String findPath(UUID repoId, String path) {
+        List<String> found = jdbc.queryForList("""
+                SELECT DISTINCT path, path = ? AS same FROM code_chunks
+                WHERE repo_id = ? AND (path = ? OR right(path, length(?) + 1) = '/' || ?)
+                ORDER BY same DESC LIMIT 2""", path, repoId, path, path, path)
+                .stream().map(row -> (String) row.get("path")).toList();
+        return found.size() == 1 || !found.isEmpty() && found.getFirst().equals(path) ? found.getFirst() : null;
+    }
+
+    /** The first lines of every file. They hold its imports, which show how files belong together. */
+    public List<CodeChunk> beginnings(UUID repoId, int characters) {
+        return jdbc.query("""
+                SELECT DISTINCT ON (path) path, start_line, end_line, left(content, ?) FROM code_chunks
+                WHERE repo_id = ? ORDER BY path, start_line""",
+                (row, n) -> new CodeChunk(row.getString(1), row.getInt(2), row.getInt(3), row.getString(4)),
+                characters, repoId);
+    }
+
     public List<String> paths(UUID repoId, int limit) {
         return jdbc.queryForList("""
                 SELECT path FROM (SELECT DISTINCT path FROM code_chunks WHERE repo_id = ?) p

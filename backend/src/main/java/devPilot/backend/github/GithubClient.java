@@ -42,6 +42,10 @@ public class GithubClient {
                            int stars, String defaultBranch) {
     }
 
+    /** The body is null when the issue has only a title. */
+    public record Issue(long number, String title, String body) {
+    }
+
     public record SourceFile(String path, String content) {
     }
 
@@ -71,6 +75,19 @@ public class GithubClient {
             throw new BadRequestException("This repo has no commits yet");
         }
         return sha;
+    }
+
+    public Issue getIssue(RepoUrl repo, long number, String token) {
+        JsonNode issue;
+        try {
+            issue = get("/repos/" + repo.owner() + "/" + repo.name() + "/issues/" + number, token);
+        } catch (NotFoundException ex) {
+            throw new NotFoundException("Issue #" + number + " was not found in this repo");
+        }
+        if (issue.has("pull_request")) {
+            throw new BadRequestException("This link is a pull request. Use a link to an issue.");
+        }
+        return new Issue(number, issue.path("title").asString(""), text(issue, "body"));
     }
 
     /** Reads the useful text files of one commit. Nothing from the archive is written to disk by name. */

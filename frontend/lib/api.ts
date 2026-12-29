@@ -65,7 +65,13 @@ export type Repo = {
   truncated: boolean
 }
 
-export type Conversation = { id: string; title: string; updatedAt: string }
+export type Conversation = {
+  id: string
+  title: string
+  updatedAt: string
+  /** The secret part of the link, while the chat is shared. */
+  shareToken: string | null
+}
 export type RepoFile = { path: string; lines: number }
 export type Source = {
   path: string
@@ -80,7 +86,21 @@ export type Message = {
   role: "USER" | "ASSISTANT"
   content: string
   sources: Source[]
+  /** What was done to find the answer. Only known while it is being written. */
+  steps?: string[]
 }
+
+export type SharedChat = { title: string; owner: string; name: string; sharedAt: string; messages: Message[] }
+
+/** A file or folder in the repo. */
+export type Place = { path: string; file: boolean; text: string }
+/** A part of the architecture. The path is null for things outside the repo, such as a database. */
+export type Part = { id: string; name: string; path: string | null; file: boolean; text: string }
+export type PartLink = { from: string; to: string; text: string }
+export type Overview = { summary: string; start: Place[]; folders: Place[]; parts: Part[]; links: PartLink[] }
+
+/** The repo that people can ask about without an account. */
+export type Demo = { repo: Repo; questions: string[]; perDay: number; remaining: number }
 
 export class ApiError extends Error {
   constructor(
@@ -169,26 +189,34 @@ export const api = {
   conversations: (repoId: string) => request<Conversation[]>(`/api/repos/${repoId}/conversations`),
   messages: (id: string) => request<Message[]>(`/api/conversations/${id}/messages`),
   deleteConversation: (id: string) => remove(`/api/conversations/${id}`),
+  /** Shares the chat as it is now. The link stays the same when a chat is shared again. */
+  share: (id: string) => post<{ token: string }>(`/api/conversations/${id}/share`),
+  stopSharing: (id: string) => remove(`/api/conversations/${id}/share`),
+  shared: (token: string) => request<SharedChat>(`/api/shared/${encodeURIComponent(token)}`),
+  overview: (repoId: string) => post<Overview>(`/api/repos/${repoId}/overview`),
+  demo: () => request<Demo>("/api/demo"),
+  demoFiles: () => request<RepoFile[]>("/api/demo/files"),
+  demoOverview: () => request<Overview>("/api/demo/overview"),
 }
 
 export type AskEvents = {
   onConversation: (conversation: Conversation) => void
+  onStep: (text: string) => void
   onSources: (sources: Source[]) => void
   onText: (text: string) => void
 }
 
+type Question = { conversationId: string | null; question: string; deep: boolean }
+
 /** Sends a question and reads the streamed answer. Returns the saved answer. */
-export async function ask(
-  repoId: string,
-  body: { conversationId: string | null; question: string },
-  events: AskEvents,
-  signal: AbortSignal
-): Promise<Message> {
-  const response = await send(`/api/repos/${repoId}/ask`, {
-    method: "POST",
-    body: JSON.stringify(body),
-    signal,
-  })
+export const ask = (repoId: string, body: Question, events: AskEvents, signal: AbortSignal) =>
+  stream(`/api/repos/${repoId}/ask`, body, events, signal)
+
+export const askDemo = (question: string, events: AskEvents, signal: AbortSignal) =>
+  stream("/api/demo/ask", { question }, events, signal)
+
+async function stream(path: string, body: unknown, events: AskEvents, signal: AbortSignal): Promise<Message> {
+  const response = await send(path, { method: "POST", body: JSON.stringify(body), signal })
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
   let buffer = ""
   while (true) {
@@ -207,6 +235,7 @@ export async function ask(
       if (!data) continue
       const payload = JSON.parse(data)
       if (event === "conversation") events.onConversation(payload)
+      else if (event === "step") events.onStep(payload.text)
       else if (event === "sources") events.onSources(payload)
       else if (event === "text") events.onText(payload.text)
       else if (event === "done") return payload

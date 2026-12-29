@@ -51,7 +51,8 @@ public class SecurityConfig {
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/api/auth/login-url", "/api/auth/password/**", "/oauth2/**", "/login/oauth2/**", "/error")
+                        .requestMatchers("/api/auth/login-url", "/api/auth/password/**", "/oauth2/**", "/login/oauth2/**", "/error",
+                                "/api/demo/**", "/api/shared/**")
                         .permitAll()
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         // Checked against the database each time, and never taken from the browser.

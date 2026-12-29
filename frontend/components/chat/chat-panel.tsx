@@ -1,13 +1,17 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
+import Link from "next/link"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowUpIcon, SquareIcon } from "lucide-react"
 
-import { api, ApiError, ask, type Message, type Repo, type Source } from "@/lib/api"
-import { Answer } from "@/components/chat/answer"
-import { Button } from "@/components/ui/button"
+import { api, ApiError, ask, askDemo, type Demo, type Message, type Repo, type Source } from "@/lib/api"
+import { useUser } from "@/components/app/session"
+import { Answer, Question } from "@/components/chat/answer"
+import { IssueForm } from "@/components/chat/issue-form"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 
 const EXAMPLES = [
@@ -16,8 +20,12 @@ const EXAMPLES = [
   "How do I run it on my computer?",
 ]
 
+/** Remembers whether answers should open more files. */
+const DEEP = "devpilot-deep"
+
 export function ChatPanel({
   repo,
+  demo,
   conversationId,
   onConversation,
   onActivity,
@@ -25,6 +33,8 @@ export function ChatPanel({
   onNewChat,
 }: {
   repo: Repo
+  /** Set for people without an account, who can only ask a few questions. */
+  demo?: Demo
   conversationId: string | null
   onConversation: (id: string) => void
   /** Reports the newest answer's sources, and whether an answer is on its way. */
@@ -48,6 +58,8 @@ export function ChatPanel({
   const [question, setQuestion] = useState(firstQuestion)
   const [error, setError] = useState<string | null>(null)
   const [full, setFull] = useState(false)
+  const [limited, setLimited] = useState(false)
+  const [deep, setDeep] = useState(() => !demo && localStorage.getItem(DEEP) === "on")
   const [busy, setBusy] = useState(false)
   const request = useRef<AbortController | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
@@ -77,6 +89,7 @@ export function ChatPanel({
     setBusy(true)
     setError(null)
     setFull(false)
+    setLimited(false)
     setQuestion("")
     setAdded((list) => [
       ...list,
@@ -84,30 +97,30 @@ export function ChatPanel({
       { id: answerId, role: "ASSISTANT", content: "", sources: [] },
     ])
     try {
-      const answer = await ask(
-        repo.id,
-        { conversationId, question: value },
-        {
-          onConversation: (conversation) => {
-            onConversation(conversation.id)
-            client.invalidateQueries({ queryKey: ["conversations", repo.id] })
-          },
-          onSources: (sources) => update((item) => ({ ...item, sources })),
-          onText: (chunk) => update((item) => ({ ...item, content: item.content + chunk })),
+      const events = {
+        onConversation: (conversation: { id: string }) => {
+          onConversation(conversation.id)
+          client.invalidateQueries({ queryKey: ["conversations", repo.id] })
         },
-        controller.signal
-      )
+        onStep: (step: string) => update((item) => ({ ...item, steps: [...(item.steps ?? []), step] })),
+        onSources: (sources: Source[]) => update((item) => ({ ...item, sources })),
+        onText: (chunk: string) => update((item) => ({ ...item, content: item.content + chunk })),
+      }
+      const answer = demo
+        ? await askDemo(value, events, controller.signal)
+        : await ask(repo.id, { conversationId, question: value, deep }, events, controller.signal)
       update(() => ({ ...answer, id: answerId }))
     } catch (cause) {
       setAdded((list) => list.filter((item) => item.id !== answerId || item.content))
       if (!controller.signal.aborted) {
         setError((cause as Error).message)
         setFull(cause instanceof ApiError && cause.startNewChat)
+        setLimited(demo !== undefined && cause instanceof ApiError && cause.status === 403)
         setQuestion((current) => current || value)
       }
     } finally {
       setBusy(false)
-      client.invalidateQueries({ queryKey: ["usage"] })
+      client.invalidateQueries({ queryKey: [demo ? "demo" : "usage"] })
     }
   }
 
@@ -132,26 +145,27 @@ export function ChatPanel({
             <div className="rise flex flex-col items-start gap-2 pt-10">
               <h1 className="title">Ask about {repo.name}</h1>
               <p className="mb-2 text-sm text-muted-foreground">Type a question, or start with one of these.</p>
-              {EXAMPLES.map((example) => (
-                <Button key={example} variant="outline" onClick={() => submit(example)}>
+              {(demo?.questions ?? EXAMPLES).map((example) => (
+                <Button
+                  key={example}
+                  variant="outline"
+                  className="h-auto min-h-8 py-1 text-left whitespace-normal"
+                  onClick={() => submit(example)}
+                >
                   {example}
                 </Button>
               ))}
+              {!demo && <IssueForm repo={repo} onSubmit={submit} />}
             </div>
           )}
           {messages.map((message, index) =>
             message.role === "USER" ? (
-              <p
-                key={message.id}
-                className="rise max-w-[85%] self-end rounded-xl bg-muted px-4 py-2 text-sm break-words whitespace-pre-wrap"
-              >
-                {message.content}
-              </p>
+              <Question key={message.id}>{message.content}</Question>
             ) : (
               <Answer key={message.id} message={message} writing={busy && index === messages.length - 1} />
             )
           )}
-          {error && !full && (
+          {error && !full && !limited && (
             <p role="alert" className="text-sm text-destructive">
               {error}
             </p>
@@ -162,10 +176,11 @@ export function ChatPanel({
               <Button onClick={() => onNewChat(question)}>New chat</Button>
             </div>
           )}
+          {limited && <DemoEnded message={error} />}
         </div>
       </div>
       <form
-        className="mx-auto flex w-full max-w-3xl items-end gap-2 px-4 pb-4"
+        className="mx-auto flex w-full max-w-3xl items-end gap-2 px-4 pb-3"
         onSubmit={(event) => {
           event.preventDefault()
           submit(question)
@@ -175,7 +190,7 @@ export function ChatPanel({
           className="max-h-40 min-h-10 resize-none"
           rows={1}
           value={question}
-          maxLength={4000}
+          maxLength={demo ? 500 : 4000}
           onChange={(event) => setQuestion(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -203,6 +218,41 @@ export function ChatPanel({
           </Button>
         )}
       </form>
+      <div className="mx-auto w-full max-w-3xl px-4 pb-4 text-sm text-muted-foreground">
+        {demo ? (
+          <p className="tabular-nums">
+            {demo.remaining === 0
+              ? "You can ask more questions of your own tomorrow"
+              : `You can ask ${demo.remaining} more ${demo.remaining === 1 ? "question" : "questions"} of your own today`}
+          </p>
+        ) : (
+          <label className="flex w-fit items-center gap-2">
+            <Switch
+              checked={deep}
+              disabled={busy}
+              onCheckedChange={(value) => {
+                setDeep(value)
+                localStorage.setItem(DEEP, value ? "on" : "off")
+              }}
+            />
+            Dig deeper: opens more files, for hard questions
+          </label>
+        )}
+      </div>
     </main>
+  )
+}
+
+function DemoEnded({ message }: { message: string | null }) {
+  const { data: user } = useUser()
+  return (
+    <div role="alert" className="rise flex flex-wrap items-center gap-4 rounded-xl border p-4">
+      <p className="min-w-0 flex-1 basis-60 text-sm text-pretty">
+        {message} {user ? "You can ask more about your own repos." : "Create a free account to add your own repo."}
+      </p>
+      <Link href={user ? "/dashboard" : "/signup"} className={buttonVariants()}>
+        {user ? "Your repos" : "Sign up"}
+      </Link>
+    </div>
   )
 }
