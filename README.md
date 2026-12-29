@@ -18,6 +18,18 @@ Paste a public GitHub repo link, then ask questions about its code. Answers link
 - `docker-compose.yaml`: Postgres with pgvector
 - [How DevPilot works](docs/architecture.md), [Contributing](CONTRIBUTING.md), [Security](SECURITY.md)
 
+## Quick setup for contributors
+
+You need Docker, JDK 21 or newer, Node.js 22 and a free Gemini key. You do not need a GitHub app or email.
+
+1. Copy `backend/.env.example` to `backend/.env`.
+2. Set `TOKEN_ENCRYPTION_KEY` to at least 32 random characters, and `GEMINI_API_KEY` to your own key from
+   <https://aistudio.google.com/apikey> (use a project without billing).
+3. [Start the app](#start-the-app), then create an account with an email address and password. It exists only in the
+   database on your computer.
+
+The full setup below adds GitHub and Google login, emails and the admin page.
+
 ## One-time setup
 
 1. **GitHub login.** Open <https://github.com/settings/developers>, choose **New OAuth App**, and enter:

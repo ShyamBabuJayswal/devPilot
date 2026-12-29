@@ -1,0 +1,23 @@
+# GitHub opens a pull request when a library has a newer version. Small updates come together, once a week.
+version: 2
+updates:
+  - package-ecosystem: maven
+    directory: /backend
+    target-branch: develop
+    schedule: { interval: weekly }
+    groups:
+      backend: { update-types: [minor, patch] }
+  - package-ecosystem: npm
+    directory: /frontend
+    target-branch: develop
+    schedule: { interval: weekly }
+    groups:
+      website: { update-types: [minor, patch] }
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: develop
+    schedule: { interval: monthly }
+  - package-ecosystem: docker
+    directory: /backend
+    target-branch: develop
+    schedule: { interval: monthly }
