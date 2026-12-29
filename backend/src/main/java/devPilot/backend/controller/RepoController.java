@@ -5,8 +5,10 @@ import java.util.UUID;
 
 import devPilot.backend.dto.Dtos.AddRepoRequest;
 import devPilot.backend.dto.Dtos.FileView;
+import devPilot.backend.dto.Dtos.Overview;
 import devPilot.backend.dto.Dtos.RepoView;
 import devPilot.backend.security.AppUserPrinciple;
+import devPilot.backend.services.OverviewService;
 import devPilot.backend.services.RepoService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -19,6 +21,7 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 public class RepoController {
     private final RepoService repos;
+    private final OverviewService overviews;
 
     @GetMapping
     List<RepoView> list(@AuthenticationPrincipal AppUserPrinciple user) {
@@ -33,6 +36,12 @@ public class RepoController {
     @GetMapping("/{repoId}/files")
     List<FileView> files(@AuthenticationPrincipal AppUserPrinciple user, @PathVariable UUID repoId) {
         return repos.files(user.getId(), repoId);
+    }
+
+    /** Writes the overview if there is none for this version of the repo yet. */
+    @PostMapping("/{repoId}/overview")
+    Overview overview(@AuthenticationPrincipal AppUserPrinciple user, @PathVariable UUID repoId) {
+        return overviews.get(repos.get(user.getId(), repoId));
     }
 
     @PostMapping

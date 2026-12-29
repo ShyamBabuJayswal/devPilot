@@ -1,5 +1,5 @@
 /**
- * The free server online goes to sleep when nobody uses it, and needs a few minutes to start again. Requests wait for
+ * The free server online goes to sleep when nobody uses it, and needs about a minute to start again. Requests wait for
  * it here, and components/app/waking-notice.tsx tells people why.
  */
 const SEEN = "devpilot-server-seen"

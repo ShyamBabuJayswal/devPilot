@@ -80,6 +80,8 @@ import reactor.core.publisher.Flux;
         "app.mail.api-key=test-mail-key",
         "app.mail.to=owner@example.com",
         "app.mail.from=DevPilot <hello@example.com>",
+        "app.demo.repo=Octocat/Demo",
+        "app.demo.questions-per-day=4",
         "app.budget.monthly-limit-usd=1.00"})
 class DemoApplicationTests {
     @Container
@@ -129,7 +131,7 @@ class DemoApplicationTests {
     @BeforeEach
     void setUp() {
         jdbc.execute("TRUNCATE users, code_repos, code_chunks, conversations, chat_messages, openai_spending, "
-                + "ai_usage, help_messages, password_resets, pending_signups, spring_session CASCADE");
+                + "ai_usage, demo_usage, repo_overviews, help_messages, password_resets, pending_signups, spring_session CASCADE");
         EMAILS.clear();
         limiter.reset();
         alice = users.upsertFromGithub(Map.of("id", 1, "login", "alice"), "alice-token", "read:user");
@@ -462,10 +464,17 @@ class DemoApplicationTests {
     void usesGeminiFirstAndMovesNewChatsToOpenAi() throws Exception {
         when(ai.configured(AiProvider.GEMINI)).thenReturn(true);
         givenGithubRepo();
+        when(geminiChat.stream(any(Prompt.class))).thenReturn(Flux.just(reply("""
+                {"summary": "It logs people in.", "parts": [{"id": "a", "name": "Login"}, {"id": "b", "name": "Page"}]}""")));
         mvc.perform(addRepo()).andExpect(status().isAccepted());
         CodeRepo repo = waitUntilFinished();
         assertThat(repo.getStatus()).isEqualTo(RepoStatus.READY);
         assertThat(repo.getEmbeddingProvider()).isEqualTo(AiProvider.GEMINI);
+        // The overview is written by itself once the repo is ready.
+        for (int i = 0; i < 100 && savedOverviews() == 0; i++) {
+            Thread.sleep(50);
+        }
+        assertThat(savedOverviews()).isEqualTo(1);
 
         when(geminiChat.stream(any(Prompt.class)))
                 .thenReturn(Flux.just(reply("Free answer")), Flux.error(dailyLimit()));
@@ -725,6 +734,191 @@ class DemoApplicationTests {
         mvc.perform(get("/api/admin/help").with(as(alice))).andExpect(jsonPath("$[4].resolved").value(true));
     }
 
+    @Test
+    void anyoneCanAskAboutTheDemoRepoAFewTimes() throws Exception {
+        mvc.perform(get("/api/demo")).andExpect(status().isNotFound());
+        when(ai.configured(AiProvider.GEMINI)).thenReturn(true);
+        when(geminiChat.stream(any(Prompt.class))).thenAnswer(call -> Flux.just(reply("In Login.java")));
+        readyRepo(bob); // Only the admin's copy is shown.
+        mvc.perform(get("/api/demo")).andExpect(status().isNotFound());
+        readyRepo(alice);
+        mvc.perform(get("/api/demo")).andExpect(status().isOk()).andExpect(jsonPath("$.repo.name").value("demo"))
+                .andExpect(jsonPath("$.questions.length()").value(3)).andExpect(jsonPath("$.remaining").value(3));
+        mvc.perform(get("/api/demo/files")).andExpect(jsonPath("$[0].path").value("src/Login.java"));
+
+        for (int i = 0; i < 3; i++) {
+            assertThat(answerTo(askDemo("Where is login?", "198.51.100.7"))).contains("event:done", "In Login.java");
+        }
+        mvc.perform(askDemo("Where is login?", "198.51.100.7")).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value(containsString("3 free questions")));
+        assertThat(answerTo(askDemo("Where is login?", "198.51.100.8"))).contains("In Login.java");
+        mvc.perform(askDemo("Where is login?", "198.51.100.8")).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value(containsString("all its questions")));
+
+        assertThat(jdbc.queryForList("SELECT visitor FROM demo_usage", String.class))
+                .hasSize(3).noneMatch(visitor -> visitor.contains("198.51"));
+        assertThat(messages.count()).isZero();
+        org.mockito.Mockito.verifyNoInteractions(chatModel, embeddingModel); // Neither of the paid models.
+        mvc.perform(askDemo("x".repeat(501), "198.51.100.9")).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void readyMadeDemoQuestionsAreAnsweredOnce() throws Exception {
+        when(ai.configured(AiProvider.GEMINI)).thenReturn(true);
+        when(geminiChat.stream(any(Prompt.class))).thenAnswer(call -> Flux.just(reply("It greets people")));
+        CodeRepo repo = readyRepo(alice);
+        for (int i = 0; i < 6; i++) {
+            assertThat(answerTo(askDemo("What does this project do?", "198.51.100.7")))
+                    .contains("event:sources", "It greets people");
+        }
+        org.mockito.Mockito.verify(geminiChat).stream(any(Prompt.class));
+        mvc.perform(get("/api/demo")).andExpect(jsonPath("$.remaining").value(3));
+
+        // New code gets a new answer.
+        repo.setCommitSha("def");
+        repos.save(repo);
+        answerTo(askDemo("What does this project do?", "198.51.100.7"));
+        org.mockito.Mockito.verify(geminiChat, org.mockito.Mockito.times(2)).stream(any(Prompt.class));
+    }
+
+    @Test
+    void aFailedDemoAnswerDoesNotCount() throws Exception {
+        when(ai.configured(AiProvider.GEMINI)).thenReturn(true);
+        when(geminiChat.stream(any(Prompt.class))).thenReturn(Flux.error(new IllegalStateException("secret")));
+        readyRepo(alice);
+        for (int i = 0; i < 5; i++) {
+            assertThat(answerTo(askDemo("Where is login?", "198.51.100.7")))
+                    .contains("event:error").doesNotContain("secret");
+        }
+        assertThat(jdbc.queryForObject("SELECT sum(used) FROM demo_usage", Long.class)).isZero();
+    }
+
+    @Test
+    void aSharedChatShowsOnlyWhatWasThereWhenItWasShared() throws Exception {
+        CodeRepo repo = readyRepo(bob);
+        when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(reply("First answer")));
+        answerTo(ask(repo, bob, null));
+        UUID chat = conversations.findAll().getFirst().getId();
+        String share = "/api/conversations/" + chat + "/share";
+        mvc.perform(post(share)).andExpect(status().isUnauthorized());
+        mvc.perform(post(share).with(as(alice))).andExpect(status().isNotFound());
+        String token = shareToken(mvc.perform(post(share).with(as(bob))).andExpect(status().isOk()));
+        assertThat(token).hasSize(24);
+
+        when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(reply("Later answer")));
+        answerTo(ask(repo, bob, chat));
+        mvc.perform(get("/api/shared/" + token)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.messages.length()").value(2))
+                .andExpect(jsonPath("$.messages[1].content").value("First answer"))
+                .andExpect(jsonPath("$.owner").value("octocat"))
+                .andExpect(content().string(org.hamcrest.Matchers.not(containsString("bob"))));
+        mvc.perform(get("/api/repos/" + repo.getId() + "/conversations").with(as(bob)))
+                .andExpect(jsonPath("$[0].shareToken").value(token));
+        assertThat(shareToken(mvc.perform(post(share).with(as(bob))))).isEqualTo(token);
+        mvc.perform(get("/api/shared/" + token)).andExpect(jsonPath("$.messages.length()").value(4));
+
+        mvc.perform(post("/api/admin/users/" + bob.getId() + "/deactivate").with(as(alice)));
+        mvc.perform(get("/api/shared/" + token)).andExpect(status().isNotFound());
+        mvc.perform(post("/api/admin/users/" + bob.getId() + "/activate").with(as(alice)));
+        mvc.perform(delete(share).with(as(alice))).andExpect(status().isNotFound());
+        mvc.perform(delete(share).with(as(bob))).andExpect(status().isNoContent());
+        mvc.perform(get("/api/shared/" + token)).andExpect(status().isNotFound());
+        assertThat(shareToken(mvc.perform(post(share).with(as(bob))))).isNotEqualTo(token);
+        mvc.perform(get("/api/shared/null")).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void writesOneOverviewForEachVersionOfARepo() throws Exception {
+        CodeRepo repo = readyRepo(alice);
+        String overview = "/api/repos/" + repo.getId() + "/overview";
+        mvc.perform(post(overview).with(as(bob))).andExpect(status().isNotFound());
+        mvc.perform(post(overview).with(as(alice))).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value(containsString("Gemini key")));
+
+        when(ai.configured(AiProvider.GEMINI)).thenReturn(true);
+        when(geminiChat.stream(any(Prompt.class))).thenReturn(Flux.just(reply("Sorry, no JSON")), Flux.just(reply("""
+                ```json
+                {"summary": "It logs people in.",
+                 "start": [{"path": "/src/Login.java", "text": "The login"}, {"path": "src/Missing.java", "text": "x"}],
+                 "folders": [{"path": "src/", "text": "All code"}],
+                 "parts": [{"id": "a", "name": "Login", "path": "src/Login.java", "text": "Checks people"},
+                           {"id": "b", "name": "Database", "path": null, "text": "Keeps people"},
+                           {"id": "b", "name": "Again", "path": null, "text": "Same id"}],
+                 "links": [{"from": "a", "to": "b", "text": "reads"}, {"from": "a", "to": "c", "text": "nothing"}]}
+                ```""")));
+        mvc.perform(post(overview).with(as(alice))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.summary").value("It logs people in."))
+                .andExpect(jsonPath("$.start.length()").value(1)).andExpect(jsonPath("$.start[0].file").value(true))
+                .andExpect(jsonPath("$.folders[0].path").value("src"))
+                .andExpect(jsonPath("$.parts.length()").value(2)).andExpect(jsonPath("$.links.length()").value(1));
+        // Somebody else with the same version, and the demo, use the saved one.
+        CodeRepo copy = readyRepo(bob);
+        mvc.perform(post("/api/repos/" + copy.getId() + "/overview").with(as(bob))).andExpect(status().isOk());
+        mvc.perform(get("/api/demo/overview")).andExpect(jsonPath("$.parts[0].name").value("Login"));
+        org.mockito.Mockito.verify(geminiChat, org.mockito.Mockito.times(2)).stream(any(Prompt.class));
+        org.mockito.Mockito.verifyNoInteractions(chatModel);
+    }
+
+    @Test
+    void aDeepAnswerOpensMoreFiles() throws Exception {
+        CodeRepo repo = readyRepo(alice);
+        chunkStore.save(repo.getId(), List.of(new CodeChunk("src/Session.java", 1, 9, "class Session { secretWord }")),
+                List.of(vector(1)));
+        jdbc.update("DELETE FROM code_chunks WHERE path = 'src/Login.java'");
+        chunkStore.save(repo.getId(), java.util.stream.IntStream.range(0, 6).mapToObj(i ->
+                new CodeChunk("src/Login.java", i * 10 + 1, i * 10 + 10, "part " + i)).toList(),
+                java.util.Collections.nCopies(6, vector(0)));
+        List<String> prompts = new java.util.concurrent.CopyOnWriteArrayList<>();
+        List<String> replies = List.of("OPEN src/Session.java\nOPEN ../../etc/passwd", "OPEN Session.java", "The answer");
+        when(chatModel.stream(any(Prompt.class))).thenAnswer(call -> {
+            prompts.add(((Prompt) call.getArgument(0)).getContents());
+            return Flux.just(reply(replies.get(prompts.size() - 1)));
+        });
+        String events = answerTo(ask(repo, alice, null, "Where is login?", true));
+        assertThat(events).contains("event:step", "Opened src/Session.java", "The answer").doesNotContain("passwd");
+        assertThat(prompts).hasSize(3); // The second reply asked for nothing new.
+        assertThat(prompts.get(0)).doesNotContain("secretWord");
+        assertThat(prompts.get(2)).contains("secretWord");
+        assertThat(messages.findAll()).anyMatch(m -> m.getSources() != null && m.getSources().contains("Session.java"));
+        assertThat(jdbc.queryForObject("SELECT questions FROM ai_usage", Long.class)).isEqualTo(1);
+    }
+
+    @Test
+    void saysWhichFilesToChangeForAnIssue() throws Exception {
+        CodeRepo repo = readyRepo(alice);
+        when(github.getIssue(any(), org.mockito.ArgumentMatchers.eq(12L), any()))
+                .thenReturn(new GithubClient.Issue(12, "Login is slow", "It takes a minute"));
+        List<String> prompts = new java.util.concurrent.CopyOnWriteArrayList<>();
+        when(chatModel.stream(any(Prompt.class))).thenAnswer(call -> {
+            prompts.add(((Prompt) call.getArgument(0)).getContents());
+            return Flux.just(reply(prompts.size() == 1 ? "DONE" : "Change Login.java"));
+        });
+        String link = "https://github.com/Octocat/demo/issues/12";
+        assertThat(answerTo(ask(repo, alice, null, link, false))).contains("Change Login.java", "Issue #12: Login is slow");
+        assertThat(prompts.get(1)).contains("It takes a minute");
+        assertThat(messages.findAll()).anyMatch(m -> m.getContent().startsWith("Which files do I need to change")
+                && !m.getContent().contains("It takes a minute"));
+        mvc.perform(ask(repo, alice, null, "https://github.com/other/repo/issues/1", false))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value(containsString("another repo")));
+        assertThat(conversations.count()).isEqualTo(1);
+    }
+
+    private long savedOverviews() {
+        return jdbc.queryForObject("SELECT count(*) FROM repo_overviews", Long.class);
+    }
+
+    private static String shareToken(ResultActions result) throws Exception {
+        return com.jayway.jsonpath.JsonPath.read(result.andReturn().getResponse().getContentAsString(), "$.token");
+    }
+
+    private static org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder askDemo(
+            String question, String address) {
+        return post("/api/demo/ask").with(request -> {
+            request.setRemoteAddr(address);
+            return request;
+        }).contentType(MediaType.APPLICATION_JSON).content("{\"question\":\"" + question + "\"}");
+    }
+
     private static org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder help(
             User user, String message) {
         return post("/api/help").with(as(user)).contentType(MediaType.APPLICATION_JSON)
@@ -784,11 +978,17 @@ class DemoApplicationTests {
 
     private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder ask(
             CodeRepo repo, User user, UUID conversationId) throws Exception {
+        return ask(repo, user, conversationId, "Where is login?", null);
+    }
+
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder ask(
+            CodeRepo repo, User user, UUID conversationId, String question, Boolean deep) throws Exception {
         // Logged in before asking, as in a browser.
         Cookie login = session(mvc.perform(get("/api/auth/me").with(as(user))));
         String id = conversationId == null ? "null" : "\"" + conversationId + "\"";
         return post("/api/repos/" + repo.getId() + "/ask").cookie(login).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"conversationId\":" + id + ",\"question\":\"Where is login?\"}");
+                .content("{\"conversationId\":" + id + ",\"question\":\"" + question + "\""
+                        + (deep == null ? "" : ",\"deep\":" + deep) + "}");
     }
 
     private static RequestPostProcessor as(User user) {

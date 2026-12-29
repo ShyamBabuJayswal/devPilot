@@ -2,6 +2,12 @@
 
 Paste a public GitHub repo link, then ask questions about its code. Answers link to the files they are based on.
 
+- **Demo:** anyone can ask a few questions about one repo without an account.
+- **Overview:** what a repo does, where to start reading, and a diagram of how its parts connect.
+- **Dig deeper:** the AI opens more files and searches again before it answers a hard question. This uses more tokens.
+- **GitHub issues:** paste the link of an issue to see which files need to change.
+- **Sharing:** a link shows one chat, as it was when it was shared, to anyone who has it.
+
 - `backend/`: API (Spring Boot 4, Java 21 or newer, Spring AI)
 - `frontend/`: website (Next.js 16)
 - `docker-compose.yaml`: Postgres with pgvector
@@ -18,7 +24,8 @@ Paste a public GitHub repo link, then ask questions about its code. Answers link
 4. **Admin.** Set `ADMIN_GITHUB_ID` to the `id` shown at `https://api.github.com/users/YOUR_GITHUB_NAME`.
    That one GitHub account gets the admin page. Nobody else can become admin.
 5. **Google login (optional).** At <https://console.cloud.google.com/auth/clients>, create a **Web application** client
-   with the redirect URI `http://localhost:8080/login/oauth2/code/google`. The Google button appears once
+   with the redirect URI `http://localhost:8080/login/oauth2/code/google`. For the online version, add
+   `https://YOUR-WEBSITE/login/oauth2/code/google` to the same client. The Google button appears once
    `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set.
 6. **Emails from your own Gmail (optional, free, up to 100 a day).** They carry the code that verifies a new email
    address, "Forgot password" links, and help messages to you. In `backend`, run `save-key.ps1 gmail`: it copies the code
@@ -77,8 +84,15 @@ refuses everything else, because only the website knows the `PROXY_KEY`.
 online version needs a GitHub OAuth app of its own, with the callback
 `https://YOUR-WEBSITE/login/oauth2/code/github`.
 
-A free Render server sleeps after 15 minutes without a visit and needs about 3 minutes to start again. The website waits
+A free Render server sleeps after 15 minutes without a visit and usually needs about a minute to start again. The website waits
 for it and says so.
+
+### The demo
+
+The demo shows the repo in `DEMO_REPO` (`owner/name`), once the admin has added it on the dashboard. Each visitor gets 3
+questions a day, and all visitors together 100 (see `app.demo` in `application.properties`). Only Gemini answers them.
+The answers to the ready-made questions are saved, and the visitors' own questions are not. To count questions, the
+backend keeps a keyed hash of the visitor's address until the next day, never the address itself.
 
 ## Which AI is used
 

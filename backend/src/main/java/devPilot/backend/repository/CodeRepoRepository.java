@@ -19,6 +19,13 @@ public interface CodeRepoRepository extends JpaRepository<CodeRepo, UUID> {
 
     Optional<CodeRepo> findByIdAndUserId(UUID id, UUID userId);
 
+    /** The admin's copy of a repo, when it can be asked about. */
+    @Query("""
+            select r from CodeRepo r, User u where u.id = r.userId and u.gitHubID = :githubId
+            and lower(r.owner) = lower(:owner) and lower(r.name) = lower(:name)
+            and r.status = devPilot.backend.entity.RepoStatus.READY""")
+    List<CodeRepo> findReadyByGithubUser(Long githubId, String owner, String name);
+
     boolean existsByUserIdAndGithubRepoId(UUID userId, Long githubRepoId);
 
     /** Returns 1 only for the caller that moved the repo to PENDING, so it is never indexed twice at once. */

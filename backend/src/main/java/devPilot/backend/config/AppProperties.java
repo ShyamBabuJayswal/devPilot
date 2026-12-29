@@ -13,6 +13,7 @@ public record AppProperties(
         Github github,
         Indexing indexing,
         Chat chat,
+        Demo demo,
         Budget budget,
         Gemini gemini,
         Admin admin,
@@ -37,6 +38,10 @@ public record AppProperties(
 
     public record Gemini(String apiKey, String baseUrl, String chatModel, String backupChatModel,
                          String embeddingModel, int maxOutputTokens) {
+    }
+
+    /** repo is owner/name. The admin has to add it like any other repo. */
+    public record Demo(String repo, int questionsPerVisitor, int questionsPerDay) {
     }
 
     public record Budget(

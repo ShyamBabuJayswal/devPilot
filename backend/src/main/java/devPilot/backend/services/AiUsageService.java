@@ -42,6 +42,11 @@ public class AiUsageService {
         add(userId, provider, 1, input + output, provider == AiProvider.OPENAI ? budget.chatCost(input, output) : 0);
     }
 
+    /** Free tokens that were not used for a question or for reading a repo. */
+    public void addFree(UUID userId, long characters) {
+        add(userId, AiProvider.GEMINI, 0, tokens(characters), 0);
+    }
+
     public void addIndexing(UUID userId, AiProvider provider, long characters) {
         long tokens = tokens(characters);
         add(userId, provider, 0, tokens, provider == AiProvider.OPENAI ? budget.embeddingCost(tokens) : 0);

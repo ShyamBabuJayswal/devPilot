@@ -153,7 +153,7 @@ class GeminiTests {
 
     private AiModels models(String openAiKey) {
         String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/v1beta/openai/";
-        return new AiModels(null, null, new AppProperties(null, null, false, null, null, null, null, null,
+        return new AiModels(null, null, new AppProperties(null, null, false, null, null, null, null, null, null,
                 new AppProperties.Gemini("test-key", url, "gemini-test", "gemini-backup", "embedding-test", 100), null, null), openAiKey);
     }
 }

@@ -177,12 +177,24 @@ export function Story() {
                     </p>
                   )}
                   {(first || last) && (
-                    <Link
-                      href="/dashboard"
-                      className={buttonVariants({ size: "lg", className: "h-12 px-6 text-base" })}
-                    >
-                      Add a repo
-                    </Link>
+                    <div className="flex flex-wrap gap-3">
+                      <Link
+                        href="/dashboard"
+                        className={buttonVariants({ size: "lg", className: "h-12 px-6 text-base" })}
+                      >
+                        Add a repo
+                      </Link>
+                      <Link
+                        href="/demo"
+                        className={buttonVariants({
+                          size: "lg",
+                          variant: "outline",
+                          className: "h-12 px-6 text-base dark:bg-background dark:hover:bg-muted",
+                        })}
+                      >
+                        Try the demo
+                      </Link>
+                    </div>
                   )}
                 </div>
               </div>

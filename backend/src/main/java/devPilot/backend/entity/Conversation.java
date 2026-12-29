@@ -32,6 +32,14 @@ public class Conversation {
     @Column(nullable = false, length = 120)
     private String title;
 
+    /** The secret part of the link to this chat. Null while it is not shared. */
+    @Column(name = "share_token", length = 40, unique = true)
+    private String shareToken;
+
+    /** The link shows only the messages up to this moment. */
+    @Column(name = "shared_at")
+    private Instant sharedAt;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 

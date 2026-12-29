@@ -84,9 +84,14 @@ export function RepoRow({
         </div>
         <div className="flex items-center gap-1">
           {repo.status === "READY" && (
-            <Link href={`/repos/${repo.id}`} className={buttonVariants()}>
-              Open chat
-            </Link>
+            <>
+              <Link href={`/repos/${repo.id}`} className={buttonVariants()}>
+                Open chat
+              </Link>
+              <Link href={`/repos/${repo.id}/overview`} className={buttonVariants({ variant: "outline" })}>
+                Overview
+              </Link>
+            </>
           )}
           <Button
             variant="ghost"
