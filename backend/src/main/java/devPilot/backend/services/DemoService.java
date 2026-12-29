@@ -16,7 +16,6 @@ import javax.crypto.spec.SecretKeySpec;
 
 import devPilot.backend.ai.AiErrors;
 import devPilot.backend.ai.AiModels;
-import devPilot.backend.ai.AiWriter;
 import devPilot.backend.ai.GeminiLimitException;
 import devPilot.backend.ai.GeminiLimits;
 import devPilot.backend.config.AppProperties;
@@ -29,11 +28,9 @@ import devPilot.backend.entity.ChatMessage;
 import devPilot.backend.entity.CodeRepo;
 import devPilot.backend.exceptions.ApiException;
 import devPilot.backend.exceptions.NotFoundException;
-import devPilot.backend.rag.CodeChunk;
 import devPilot.backend.repository.CodeRepoRepository;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
-import org.springframework.ai.chat.messages.Message;
 import org.springframework.context.annotation.DependsOn;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -41,8 +38,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Lets people without an account ask about one repo. Only the free AI answers. Questions are not saved, except the
- * answers to the ready-made ones, which are then free for everybody.
+ * Lets people without an account ask about one repo. Only the free AI answers. Questions are not saved in the database,
+ * except the answers to the ready-made ones, which are then free for everybody.
  */
 @Service
 @DependsOn("entityManagerFactory") // Hibernate creates code_repos, which demo_answers refers to.
@@ -52,11 +49,14 @@ public class DemoService {
             "What does this project do?",
             "How does it find the right code for a question?",
             "How is login kept safe?");
+    /** How often the AI may look for more code. Each time is one more request to the free AI. */
+    private static final int LOOKUPS = 1;
     private static final String EVERYONE = "everyone";
 
     private final CodeRepoRepository repos;
     private final RepoReader reader;
-    private final AiWriter writer;
+    private final RepoAgent agent;
+    private final AnswerCache answers;
     private final AiModels models;
     private final GeminiLimits limits;
     private final AppProperties properties;
@@ -141,27 +141,49 @@ public class DemoService {
         }
         CodeRepo repo = question.repo();
         try {
-            List<CodeChunk> found = reader.searchFree(repo, question.text());
-            List<Source> sources = reader.sources(repo, found);
-            listener.onSources(sources);
-            List<Message> prompt = reader.prompt(repo, found, List.of(), question.text());
-            boolean[] stopped = {false};
-            String answer = writer.write(AiProvider.GEMINI, prompt, text -> {
-                stopped[0] = !listener.onText(text);
-                // A ready-made answer is finished even when this visitor leaves, because it is saved for the next one.
-                return !stopped[0] || question.visitor() == null;
-            });
-            if (answer.isBlank()) {
+            boolean readyMade = question.visitor() == null;
+            AnswerCache.Answer known = readyMade ? null : answers.find(repo, question.text(), false);
+            if (known != null) {
+                listener.onSources(known.sources());
+                return message(known.content(), known.sources());
+            }
+            RepoAgent.Answer answer = agent.answer(new RepoAgent.Task(repo, AiProvider.GEMINI, List.of(),
+                    question.text(), question.text(), false, LOOKUPS, true), readyMade ? untilTheEnd(listener) : listener);
+            if (answer.text().isBlank()) {
                 throw AiErrors.toApiException(new IllegalStateException("Empty answer"), AiProvider.GEMINI);
             }
-            if (question.visitor() == null) {
-                save(repo, question.text(), answer, sources);
+            List<Source> sources = reader.sources(repo, answer.found());
+            if (readyMade) {
+                save(repo, question.text(), answer.text(), sources);
+            } else if (answer.complete()) {
+                answers.remember(repo, question.text(), false, new AnswerCache.Answer(answer.text(), sources));
             }
-            return message(answer, sources);
+            return message(answer.text(), sources);
         } catch (RuntimeException ex) {
             giveBack(question);
             throw ex;
         }
+    }
+
+    /** A ready-made answer is finished even when this visitor leaves, because it is saved for the next one. */
+    private static AnswerListener untilTheEnd(AnswerListener listener) {
+        return new AnswerListener() {
+            @Override
+            public void onStep(String text) {
+                listener.onStep(text);
+            }
+
+            @Override
+            public void onSources(List<Source> sources) {
+                listener.onSources(sources);
+            }
+
+            @Override
+            public boolean onText(String text) {
+                listener.onText(text);
+                return true;
+            }
+        };
     }
 
     private void save(CodeRepo repo, String question, String answer, List<Source> sources) {
@@ -177,12 +199,13 @@ public class DemoService {
     private MessageView savedAnswer(CodeRepo repo, String question) {
         return jdbc.query("""
                 SELECT content, sources FROM demo_answers WHERE repo_id = ? AND question = ? AND commit_sha = ?""",
-                (row, n) -> message(row.getString(1), reader.fromJson(row.getString(2))),
+                (row, n) -> message(row.getString(1),
+                        reader.withCode(repo.getId(), reader.fromJson(row.getString(2)))),
                 repo.getId(), question, repo.getCommitSha()).stream().findFirst().orElse(null);
     }
 
     private static MessageView message(String content, List<Source> sources) {
-        return new MessageView(UUID.randomUUID(), ChatMessage.Role.ASSISTANT, content, sources, Instant.now());
+        return new MessageView(UUID.randomUUID(), ChatMessage.Role.ASSISTANT, content, sources, Instant.now(), false);
     }
 
     /** One statement, so that two requests at once cannot both take the last question. */

@@ -9,6 +9,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import devPilot.backend.dto.Dtos.AskRequest;
+import devPilot.backend.dto.Dtos.ChatLimits;
 import devPilot.backend.dto.Dtos.ConversationView;
 import devPilot.backend.dto.Dtos.MessageView;
 import devPilot.backend.dto.Dtos.ShareLink;
@@ -50,6 +51,26 @@ public class ChatController {
         chat.delete(user.getId(), conversationId);
     }
 
+    @Operation(summary = "Get how many chats you have, and how long they stay")
+    @GetMapping("/conversations/limits")
+    ChatLimits limits(@AuthenticationPrincipal AppUserPrinciple user) {
+        return chat.limits(user.getId());
+    }
+
+    @Operation(summary = "Keep a chat, so that it is not deleted by itself")
+    @PostMapping("/conversations/{conversationId}/keep")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void keep(@AuthenticationPrincipal AppUserPrinciple user, @PathVariable UUID conversationId) {
+        chat.keep(user.getId(), conversationId);
+    }
+
+    @Operation(summary = "Stop keeping a chat. Its time starts again")
+    @DeleteMapping("/conversations/{conversationId}/keep")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void stopKeeping(@AuthenticationPrincipal AppUserPrinciple user, @PathVariable UUID conversationId) {
+        chat.stopKeeping(user.getId(), conversationId);
+    }
+
     @Operation(summary = "Create the link to a chat, or add the newest messages to it")
     @PostMapping("/conversations/{conversationId}/share")
     ShareLink share(@AuthenticationPrincipal AppUserPrinciple user, @PathVariable UUID conversationId) {
@@ -71,7 +92,7 @@ public class ChatController {
                    @Valid @RequestBody AskRequest request) {
         UUID userId = user.getId();
         ChatService.Question question = chat.prepare(userId, repoId, request.conversationId(), request.question(),
-                Boolean.TRUE.equals(request.deep()));
+                Boolean.TRUE.equals(request.deep()), Boolean.TRUE.equals(request.again()));
         return stream.start(ConversationView.of(question.conversation()),
                 listener -> chat.answer(userId, question, listener));
     }
