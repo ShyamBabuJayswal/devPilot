@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { ArrowUpIcon, SquareIcon } from "lucide-react"
+import { ArrowUpIcon, RotateCwIcon, SquareIcon } from "lucide-react"
 
 import { api, ApiError, ask, askDemo, type Demo, type Message, type Repo, type Source } from "@/lib/api"
 import { useUser } from "@/components/app/session"
@@ -57,6 +57,8 @@ export function ChatPanel({
   const [added, setAdded] = useState<Message[]>([])
   const [question, setQuestion] = useState(firstQuestion)
   const [error, setError] = useState<string | null>(null)
+  /** Answers that were written again. An answer comes back if that fails. */
+  const [replaced, setReplaced] = useState<string[]>([])
   const [full, setFull] = useState(false)
   const [limited, setLimited] = useState(false)
   const [deep, setDeep] = useState(() => !demo && localStorage.getItem(DEEP) === "on")
@@ -65,10 +67,12 @@ export function ChatPanel({
   const scroller = useRef<HTMLDivElement>(null)
   const followsEnd = useRef(true)
 
-  const messages = [...(saved.data ?? []), ...added]
+  const messages = [...(saved.data ?? []), ...added].filter((message) => !replaced.includes(message.id))
   const loading = openedId !== null && saved.isPending
 
-  const sources = messages.at(-1)?.sources
+  const last = messages.at(-1)
+  const asked = messages.at(-2)
+  const sources = last?.sources
   useEffect(() => onActivity(busy, sources ?? []), [onActivity, busy, sources])
 
   useEffect(() => () => request.current?.abort(), [])
@@ -76,7 +80,7 @@ export function ChatPanel({
     if (followsEnd.current) scroller.current?.scrollTo({ top: scroller.current.scrollHeight })
   }, [messages.length, added])
 
-  async function submit(text: string) {
+  async function submit(text: string, old?: Message) {
     const value = text.trim()
     if (!value || busy || loading || saved.isError) return
     const controller = new AbortController()
@@ -90,17 +94,18 @@ export function ChatPanel({
     setError(null)
     setFull(false)
     setLimited(false)
-    setQuestion("")
+    if (old) setReplaced((ids) => [...ids, old.id])
+    else setQuestion("")
     setAdded((list) => [
       ...list,
-      { id: crypto.randomUUID(), role: "USER", content: value, sources: [] },
+      ...(old ? [] : [{ id: crypto.randomUUID(), role: "USER" as const, content: value, sources: [] }]),
       { id: answerId, role: "ASSISTANT", content: "", sources: [] },
     ])
     try {
       const events = {
         onConversation: (conversation: { id: string }) => {
           onConversation(conversation.id)
-          client.invalidateQueries({ queryKey: ["conversations", repo.id] })
+          client.invalidateQueries({ queryKey: ["conversations"] })
         },
         onStep: (step: string) => update((item) => ({ ...item, steps: [...(item.steps ?? []), step] })),
         onSources: (sources: Source[]) => update((item) => ({ ...item, sources })),
@@ -108,19 +113,22 @@ export function ChatPanel({
       }
       const answer = demo
         ? await askDemo(value, events, controller.signal)
-        : await ask(repo.id, { conversationId, question: value, deep }, events, controller.signal)
+        : await ask(repo.id, { conversationId, question: value, deep, again: old !== undefined }, events, controller.signal)
       update(() => ({ ...answer, id: answerId }))
     } catch (cause) {
-      setAdded((list) => list.filter((item) => item.id !== answerId || item.content))
+      setAdded((list) => list.filter((item) => item.id !== answerId || (item.content && !old)))
+      if (old) setReplaced((ids) => ids.filter((id) => id !== old.id))
       if (!controller.signal.aborted) {
         setError((cause as Error).message)
         setFull(cause instanceof ApiError && cause.startNewChat)
         setLimited(demo !== undefined && cause instanceof ApiError && cause.status === 403)
-        setQuestion((current) => current || value)
+        if (!old) setQuestion((current) => current || value)
       }
     } finally {
       setBusy(false)
       client.invalidateQueries({ queryKey: [demo ? "demo" : "usage"] })
+      // The question moved the day on which the chat is deleted.
+      if (!demo) client.invalidateQueries({ queryKey: ["conversations"] })
     }
   }
 
@@ -164,6 +172,15 @@ export function ChatPanel({
             ) : (
               <Answer key={message.id} message={message} writing={busy && index === messages.length - 1} />
             )
+          )}
+          {!demo && !busy && last?.role === "ASSISTANT" && asked?.role === "USER" && (
+            <div className="-mt-5 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+              <Button variant="ghost" size="sm" className="-ml-2.5" onClick={() => submit(asked.content, last)}>
+                <RotateCwIcon />
+                Answer again
+              </Button>
+              {last.saved && <span>This was asked before, so the answer was ready</span>}
+            </div>
           )}
           {error && !full && !limited && (
             <p role="alert" className="text-sm text-destructive">

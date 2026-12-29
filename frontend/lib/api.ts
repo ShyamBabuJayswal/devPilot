@@ -71,6 +71,19 @@ export type Conversation = {
   updatedAt: string
   /** The secret part of the link, while the chat is shared. */
   shareToken: string | null
+  /** Kept chats are not deleted by themselves. */
+  kept: boolean
+  /** When the chat is deleted. Every question moves this. Null for kept chats. */
+  expiresAt: string | null
+}
+/** next is the title of the chat that a new one would replace, once there is no room left. */
+export type ChatLimits = {
+  keepDays: number
+  chats: number
+  maxChats: number
+  kept: number
+  maxKept: number
+  next: string | null
 }
 export type RepoFile = { path: string; lines: number }
 export type Source = {
@@ -88,6 +101,8 @@ export type Message = {
   sources: Source[]
   /** What was done to find the answer. Only known while it is being written. */
   steps?: string[]
+  /** True when the answer was written earlier, for the same question. Only known right after asking. */
+  saved?: boolean
 }
 
 export type SharedChat = { title: string; owner: string; name: string; sharedAt: string; messages: Message[] }
@@ -189,6 +204,9 @@ export const api = {
   conversations: (repoId: string) => request<Conversation[]>(`/api/repos/${repoId}/conversations`),
   messages: (id: string) => request<Message[]>(`/api/conversations/${id}/messages`),
   deleteConversation: (id: string) => remove(`/api/conversations/${id}`),
+  chatLimits: () => request<ChatLimits>("/api/conversations/limits"),
+  setKept: (id: string, kept: boolean) =>
+    kept ? post<void>(`/api/conversations/${id}/keep`) : remove(`/api/conversations/${id}/keep`),
   /** Shares the chat as it is now. The link stays the same when a chat is shared again. */
   share: (id: string) => post<{ token: string }>(`/api/conversations/${id}/share`),
   stopSharing: (id: string) => remove(`/api/conversations/${id}/share`),
@@ -206,7 +224,8 @@ export type AskEvents = {
   onText: (text: string) => void
 }
 
-type Question = { conversationId: string | null; question: string; deep: boolean }
+/** again writes the last answer of the chat once more. */
+type Question = { conversationId: string | null; question: string; deep: boolean; again: boolean }
 
 /** Sends a question and reads the streamed answer. Returns the saved answer. */
 export const ask = (repoId: string, body: Question, events: AskEvents, signal: AbortSignal) =>

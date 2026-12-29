@@ -33,7 +33,9 @@ public record AppProperties(
     public record Indexing(int maxDownloadMb, int maxFileKb, int maxFiles, int maxChunks) {
     }
 
-    public record Chat(int maxOutputTokens, int contextChunks, int historyMessages) {
+    /** Chats are deleted keepDays after the last question. The other two limits are for each user. */
+    public record Chat(int maxOutputTokens, int contextChunks, int historyMessages, int keepDays, int maxChats,
+                       int maxKept) {
     }
 
     public record Gemini(String apiKey, String baseUrl, String chatModel, String backupChatModel,

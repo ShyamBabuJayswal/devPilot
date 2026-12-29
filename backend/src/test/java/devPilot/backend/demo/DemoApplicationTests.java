@@ -37,6 +37,7 @@ import devPilot.backend.rag.CodeChunk;
 import devPilot.backend.repository.*;
 import devPilot.backend.security.AppUserPrinciple;
 import devPilot.backend.security.RateLimiter;
+import devPilot.backend.services.AnswerCache;
 import devPilot.backend.services.BudgetService;
 import devPilot.backend.services.UserService;
 import jakarta.servlet.http.Cookie;
@@ -59,6 +60,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
@@ -82,6 +84,8 @@ import reactor.core.publisher.Flux;
         "app.mail.from=DevPilot <hello@example.com>",
         "app.demo.repo=Octocat/Demo",
         "app.demo.questions-per-day=4",
+        "app.chat.max-chats=3",
+        "app.chat.max-kept=1",
         "app.budget.monthly-limit-usd=1.00"})
 class DemoApplicationTests {
     @Container
@@ -124,6 +128,8 @@ class DemoApplicationTests {
     @Autowired JdbcTemplate jdbc;
     @Autowired GeminiLimits limits;
     @Autowired RateLimiter limiter;
+    @Autowired AnswerCache answers;
+    @Autowired devPilot.backend.services.ChatRetention retention;
 
     private User alice;
     private User bob;
@@ -131,12 +137,13 @@ class DemoApplicationTests {
     @BeforeEach
     void setUp() {
         jdbc.execute("TRUNCATE users, code_repos, code_chunks, conversations, chat_messages, openai_spending, "
-                + "ai_usage, demo_usage, repo_overviews, help_messages, password_resets, pending_signups, spring_session CASCADE");
+                + "ai_usage, demo_usage, repo_overviews, answer_cache, help_messages, password_resets, pending_signups, spring_session CASCADE");
         EMAILS.clear();
         limiter.reset();
         alice = users.upsertFromGithub(Map.of("id", 1, "login", "alice"), "alice-token", "read:user");
         bob = users.upsertFromGithub(Map.of("id", 2, "login", "bob"), "bob-token", "read:user");
         limits.reset();
+        answers.reset();
         when(ai.configured(AiProvider.OPENAI)).thenReturn(true);
         when(ai.chat(AiProvider.OPENAI)).thenReturn(chatModel);
         when(ai.embedding(AiProvider.OPENAI)).thenReturn(embeddingModel);
@@ -485,7 +492,10 @@ class DemoApplicationTests {
         UUID chat = conversations.findAll().getFirst().getId();
         assertThat(answerTo(ask(repo, alice, chat)))
                 .contains("This chat has reached its limit", "\"startNewChat\":true").doesNotContain("Paid answer");
-        assertThat(answerTo(ask(repo, alice, null))).contains("Paid answer");
+        // A question that was answered before needs no AI, so it still works.
+        assertThat(answerTo(ask(repo, alice, null))).contains("Free answer");
+        assertThat(budget.usage().spentUsd()).isZero();
+        assertThat(answerTo(ask(repo, alice, null, "Who calls it?", null))).contains("Paid answer");
         assertThat(budget.usage().spentUsd()).isPositive();
     }
 
@@ -685,7 +695,7 @@ class DemoApplicationTests {
         CodeRepo kept = readyRepo(alice);
         when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(reply("In Login.java")));
         answerTo(ask(bobs, bob, null));
-        answerTo(ask(kept, alice, null));
+        answerTo(ask(kept, alice, null, "Who calls it?", null));
         mvc.perform(help(bob, "Hello")).andExpect(status().isNoContent());
 
         mvc.perform(delete("/api/admin/users/" + bob.getId()).with(as(alice))).andExpect(status().isNoContent());
@@ -901,6 +911,152 @@ class DemoApplicationTests {
         mvc.perform(ask(repo, alice, null, "https://github.com/other/repo/issues/1", false))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value(containsString("another repo")));
         assertThat(conversations.count()).isEqualTo(1);
+    }
+
+    @Test
+    void theAiLooksForMoreCodeOnlyWhenItNeedsIt() throws Exception {
+        CodeRepo repo = readyRepo(alice);
+        chunkStore.save(repo.getId(), List.of(new CodeChunk("src/Session.java", 1, 9, "class Session { secretWord }")),
+                List.of(vector(1)));
+        jdbc.update("DELETE FROM code_chunks WHERE path = 'src/Login.java'");
+        chunkStore.save(repo.getId(), IntStream.range(0, 6).mapToObj(i ->
+                new CodeChunk("src/Login.java", i * 10 + 1, i * 10 + 10, "part " + i)).toList(),
+                java.util.Collections.nCopies(6, vector(0)));
+        List<String> prompts = new java.util.concurrent.CopyOnWriteArrayList<>();
+        List<List<String>> replies = List.of(List.of("I need more code.\nOP", "EN src/Session.java"),
+                List.of("SEARCH where login ends"), List.of("OPEN src/Session.java"), List.of("It is ", "here"),
+                List.of("About 2 weeks. ".repeat(40), "This is an estimate."));
+        when(chatModel.stream(any(Prompt.class))).thenAnswer(call -> {
+            prompts.add(((Prompt) call.getArgument(0)).getContents());
+            return Flux.fromIterable(replies.get(prompts.size() - 1).stream().map(DemoApplicationTests::reply).toList());
+        });
+        String events = answerTo(ask(repo, alice, null));
+        assertThat(events).contains("Opened src/Session.java", "Searched for where login ends", "It is here")
+                .doesNotContain("I need more code", "OPEN src");
+        // The third reply asked for nothing new, so the fourth request had to be answered.
+        assertThat(prompts).hasSize(4);
+        assertThat(prompts.get(0)).contains("OPEN path/of/a/file", "Size: 2 files").doesNotContain("secretWord");
+        assertThat(prompts.get(1)).contains("secretWord", "OPEN path/of/a/file");
+        assertThat(prompts.get(3)).contains("Answer now with what you have").doesNotContain("OPEN path/of/a/file");
+        assertThat(jdbc.queryForObject("SELECT questions FROM ai_usage", Long.class)).isEqualTo(1);
+
+        // Advice and estimates take one request, and the text is not lost while it is held back.
+        events = answerTo(ask(repo, alice, null, "How long would it take to build this with AI?", null));
+        assertThat(events).contains("About 2 weeks. ".repeat(40), "This is an estimate.");
+        assertThat(prompts).hasSize(5);
+        assertThat(prompts.get(4)).contains("do not refuse");
+    }
+
+    @Test
+    void theSameFirstQuestionIsAnsweredOnlyOnce() throws Exception {
+        CodeRepo repo = readyRepo(alice);
+        CodeRepo copy = readyRepo(bob);
+        AtomicInteger calls = new AtomicInteger();
+        when(chatModel.stream(any(Prompt.class))).thenAnswer(call -> Flux.just(reply("Answer " + calls.incrementAndGet())));
+        assertThat(answerTo(ask(repo, alice, null))).contains("Answer 1", "\"saved\":false");
+        UUID first = conversations.findAll().getFirst().getId();
+        assertThat(answerTo(ask(copy, bob, null, "  where is   LOGIN", null))).contains("Answer 1", "\"saved\":true",
+                "\"code\":\"class Login {}\"");
+        answers.reset(); // As after a restart of the server.
+        assertThat(answerTo(ask(copy, bob, null))).contains("Answer 1", "\"code\":\"class Login {}\"");
+        assertThat(calls).hasValue(1);
+        assertThat(messages.count()).isEqualTo(6);
+        assertThat(jdbc.queryForList("SELECT question || sources FROM answer_cache", String.class))
+                .hasSize(1).noneMatch(row -> row.toLowerCase().contains("where") || row.contains("class Login"));
+
+        // Follow-ups, deep answers and new code are answered again.
+        assertThat(answerTo(ask(repo, alice, first))).contains("Answer 2");
+        assertThat(answerTo(ask(copy, bob, null, "Where is login?", true))).doesNotContain("Answer 1");
+        repo.setCommitSha("def");
+        repos.save(repo);
+        assertThat(answerTo(ask(repo, alice, null))).doesNotContain("Answer 1", "\"saved\":true");
+    }
+
+    @Test
+    void writesTheLastAnswerAgain() throws Exception {
+        CodeRepo repo = readyRepo(alice);
+        when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(reply("Old")), Flux.just(reply("New")),
+                Flux.error(new IllegalStateException("secret")));
+        answerTo(ask(repo, alice, null));
+        UUID chat = conversations.findAll().getFirst().getId();
+        assertThat(answerTo(again(repo, alice, chat))).contains("New");
+        assertThat(answerTo(again(repo, alice, chat))).contains("event:error"); // The answer stays.
+        assertThat(messages.findByConversationIdOrderByCreatedAt(chat)).extracting(ChatMessage::getContent)
+                .containsExactly("Where is login?", "New");
+        mvc.perform(get("/api/conversations/" + chat + "/messages").with(as(alice)))
+                .andExpect(jsonPath("$.length()").value(2)).andExpect(jsonPath("$[1].content").value("New"))
+                .andExpect(jsonPath("$[1].sources[0].code").value("class Login {}"));
+        // The next person gets the new answer.
+        assertThat(answerTo(ask(readyRepo(bob), bob, null))).contains("New", "\"saved\":true");
+        mvc.perform(again(repo, bob, chat)).andExpect(status().isNotFound());
+        mvc.perform(again(repo, alice, null)).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void chatsAreDeletedAfterThirtyDaysUnlessTheyAreKept() throws Exception {
+        CodeRepo repo = readyRepo(alice);
+        when(chatModel.stream(any(Prompt.class))).thenAnswer(call -> Flux.just(reply("Here")));
+        String list = "/api/repos/" + repo.getId() + "/conversations";
+        for (String question : List.of("one", "two", "three")) {
+            answerTo(ask(repo, alice, null, question, null));
+        }
+        UUID one = chat("one");
+        String keep = "/api/conversations/" + one + "/keep";
+        mvc.perform(post(keep).with(as(bob))).andExpect(status().isNotFound());
+        mvc.perform(post(keep)).andExpect(status().isUnauthorized());
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(post(keep).with(as(alice))).andExpect(status().isNoContent());
+        }
+        mvc.perform(post("/api/conversations/" + chat("two") + "/keep").with(as(alice))).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(containsString("You can keep 1 chat")));
+        mvc.perform(get(list).with(as(alice))).andExpect(jsonPath("$[2].kept").value(true))
+                .andExpect(jsonPath("$[2].expiresAt").isEmpty()).andExpect(jsonPath("$[0].expiresAt").isNotEmpty());
+        mvc.perform(get("/api/conversations/limits").with(as(alice))).andExpect(jsonPath("$.chats").value(3))
+                .andExpect(jsonPath("$.maxChats").value(3)).andExpect(jsonPath("$.kept").value(1))
+                .andExpect(jsonPath("$.next").value("two"));
+
+        // There is no room for a fourth one, so the oldest that is not kept makes room.
+        answerTo(ask(repo, alice, null, "four", null));
+        assertThat(titles()).containsExactlyInAnyOrder("one", "three", "four");
+        assertThat(messages.count()).isEqualTo(6);
+
+        // A new question starts the time again.
+        jdbc.update("UPDATE conversations SET expires_at = now() + interval '1 hour'");
+        answerTo(ask(repo, alice, chat("four"), "more", null));
+        jdbc.update("UPDATE conversations SET expires_at = expires_at - interval '2 hours'");
+        jdbc.update("INSERT INTO answer_cache (github_repo_id, commit_sha, question, content, sources, created_at) "
+                + "VALUES (1, 'x', 'x', '', '[]', now() - interval '8 days')");
+        ReflectionTestUtils.invokeMethod(retention, "clean");
+        assertThat(titles()).containsExactlyInAnyOrder("one", "four");
+        assertThat(messages.count()).isEqualTo(6);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM answer_cache WHERE commit_sha = 'x'", Long.class)).isZero();
+
+        mvc.perform(delete(keep).with(as(alice))).andExpect(status().isNoContent());
+        mvc.perform(get(list).with(as(alice))).andExpect(jsonPath("$[1].expiresAt").isNotEmpty());
+        ReflectionTestUtils.invokeMethod(retention, "clean");
+        assertThat(titles()).contains("one");
+
+        // Chats from before the time limit get the full time.
+        jdbc.update("UPDATE conversations SET expires_at = NULL");
+        ReflectionTestUtils.invokeMethod(retention, "start");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM conversations WHERE expires_at > now() + interval '29 days'",
+                Long.class)).isEqualTo(2);
+    }
+
+    private List<String> titles() {
+        return conversations.findAll().stream().map(Conversation::getTitle).toList();
+    }
+
+    private UUID chat(String title) {
+        return conversations.findAll().stream().filter(chat -> chat.getTitle().equals(title)).findFirst().orElseThrow()
+                .getId();
+    }
+
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder again(
+            CodeRepo repo, User user, UUID chat) throws Exception {
+        return post("/api/repos/" + repo.getId() + "/ask").cookie(session(mvc.perform(get("/api/auth/me").with(as(user)))))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"again\":true,\"question\":\"x\",\"conversationId\":"
+                        + (chat == null ? "null" : "\"" + chat + "\"") + "}");
     }
 
     private long savedOverviews() {

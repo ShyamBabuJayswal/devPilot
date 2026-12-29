@@ -19,11 +19,11 @@ public interface ConversationRepository extends JpaRepository<Conversation, UUID
 
     Optional<Conversation> findByShareToken(String shareToken);
 
-    /** Moves a chat to the top of the list. */
+    /** Moves a chat to the top of the list. Only these columns, so that a chat that is being shared stays shared. */
     @Transactional
     @Modifying
-    @Query("update Conversation c set c.updatedAt = :now where c.id = :id")
-    void touch(UUID id, Instant now);
+    @Query("update Conversation c set c.updatedAt = :now, c.expiresAt = :expiresAt where c.id = :id")
+    void touch(UUID id, Instant now, Instant expiresAt);
 
     @Transactional
     @Modifying

@@ -6,14 +6,29 @@ Paste a public GitHub repo link, then ask questions about its code. Answers link
 
 - **Demo:** anyone can ask a few questions about one repo without an account.
 - **Overview:** what a repo does, where to start reading, and a diagram of how its parts connect.
+- **Answers that look further:** when the first pieces of code are not enough, the AI opens files or searches again by
+  itself. It also gives estimates and advice, and says that they are estimates.
 - **Dig deeper:** the AI opens more files and searches again before it answers a hard question. This uses more tokens.
 - **GitHub issues:** paste the link of an issue to see which files need to change.
+- **30 days:** a chat is deleted 30 days after its last question. You see the date, and can keep up to 5 chats.
 - **Sharing:** a link shows one chat, as it was when it was shared, to anyone who has it.
 
 - `backend/`: API (Spring Boot 4, Java 21 or newer, Spring AI)
 - `frontend/`: website (Next.js 16)
 - `docker-compose.yaml`: Postgres with pgvector
 - [How DevPilot works](docs/architecture.md), [Contributing](CONTRIBUTING.md), [Security](SECURITY.md)
+
+## Quick setup for contributors
+
+You need Docker, JDK 21 or newer, Node.js 22 and a free Gemini key. You do not need a GitHub app or email.
+
+1. Copy `backend/.env.example` to `backend/.env`.
+2. Set `TOKEN_ENCRYPTION_KEY` to at least 32 random characters, and `GEMINI_API_KEY` to your own key from
+   <https://aistudio.google.com/apikey> (use a project without billing).
+3. [Start the app](#start-the-app), then create an account with an email address and password. It exists only in the
+   database on your computer.
+
+The full setup below adds GitHub and Google login, emails and the admin page.
 
 ## One-time setup
 
@@ -101,8 +116,21 @@ for it and says so.
 
 The demo shows the repo in `DEMO_REPO` (`owner/name`), once the admin has added it on the dashboard. Each visitor gets 3
 questions a day, and all visitors together 100 (see `app.demo` in `application.properties`). Only Gemini answers them.
-The answers to the ready-made questions are saved, and the visitors' own questions are not. To count questions, the
+The answers to the ready-made questions are saved. Visitors' own questions are never put in the database, and their
+answers stay in the server's memory for up to an hour, in case somebody asks the same. To count questions, the
 backend keeps a keyed hash of the visitor's address until the next day, never the address itself.
+
+## How long chats stay
+
+These limits are in `application.properties` as `app.chat.keep-days`, `max-chats` and `max-kept`:
+
+- A chat is deleted 30 days after its last question, unless its user keeps it. Each user can keep 5.
+- Each user can have 50 chats. After that, a new chat replaces the oldest one that is not kept. The website warns first.
+- Old chats are cleaned up at most once an hour, while people use DevPilot, so this never wakes a sleeping database.
+
+When somebody starts a chat with a question that was already asked about the same version of a repo, the saved answer is
+used again for up to 7 days. The database then holds only a fingerprint of the question, not its text or who asked it.
+**Answer again** writes a new answer.
 
 ## Which AI is used
 
