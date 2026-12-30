@@ -156,6 +156,19 @@ export function AuthScreen({
           </>
         )}
       </div>
+      {mode === "signup" && (
+        <p className="rise text-sm text-pretty text-muted-foreground [--delay:160ms]">
+          By creating an account, you agree to the{" "}
+          <Link href="/terms" className="underline underline-offset-4 hover:text-foreground">
+            terms
+          </Link>{" "}
+          and the{" "}
+          <Link href="/privacy" className="underline underline-offset-4 hover:text-foreground">
+            privacy policy
+          </Link>
+          .
+        </p>
+      )}
       <p className="rise text-sm [--delay:160ms]">
         {text.otherText}{" "}
         <Link href={text.otherHref} className="font-medium text-link underline-offset-4 hover:underline">
