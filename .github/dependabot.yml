@@ -32,5 +32,7 @@ updates:
     target-branch: develop
     schedule: { interval: monthly }
     ignore:
+      # Its version names the Java version, which must stay the same as the server's. Change both by hand.
+      - dependency-name: maven
       - dependency-name: "*"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]

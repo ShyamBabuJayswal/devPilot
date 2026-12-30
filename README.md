@@ -112,6 +112,18 @@ online version needs a GitHub OAuth app of its own, with the callback
 A free Render server sleeps after 15 minutes without a visit and usually needs about a minute to start again. The website waits
 for it and says so.
 
+### Privacy policy and terms
+
+The pages `/privacy` and `/terms` (in `frontend/app`) describe this website. If you put your own copy online, change them
+to fit it. Also change them, and their date, when DevPilot saves something new or sends data to another service. They were
+not written by a lawyer.
+
+Gemini's free plan may not serve people in the European Economic Area, Switzerland or the United Kingdom, and apps that use
+Gemini must not be aimed at people under 18 ([Google's terms](https://ai.google.dev/gemini-api/terms)).
+
+Vercel tells the website its public address, which the sitemap and link previews use. On another host, set
+`VERCEL_PROJECT_PRODUCTION_URL` (without `https://`) before you build.
+
 ### The demo
 
 The demo shows the repo in `DEMO_REPO` (`owner/name`), once the admin has added it on the dashboard. Each visitor gets 3

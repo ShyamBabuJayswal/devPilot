@@ -1,5 +1,6 @@
 import Link from "next/link"
 
+import { LegalLinks } from "@/components/legal/legal-links"
 import { ModeToggle } from "@/components/ui/model-toggle"
 import { WorldSlot } from "@/components/world/world"
 
@@ -21,7 +22,7 @@ export function AuthFrame({ title, intro, children }: { title: string; intro: st
         </div>
         {children}
       </main>
-      <div className="h-14" />
+      <LegalLinks className="my-3 self-center rounded-full bg-background px-4 py-1.5" />
     </div>
   )
 }
