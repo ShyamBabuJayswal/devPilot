@@ -22,6 +22,18 @@ function readColors(): Colors {
   }
 }
 
+/** Resolves once the page has loaded and has nothing more urgent to do, such as getting a form ready. */
+async function pageReady() {
+  if (document.readyState !== "complete") {
+    await new Promise((resolve) => window.addEventListener("load", resolve, { once: true }))
+  }
+  await new Promise<void>((resolve) => {
+    // Safari has no requestIdleCallback.
+    if (window.requestIdleCallback) window.requestIdleCallback(() => resolve(), { timeout: 2000 })
+    else setTimeout(resolve, 200)
+  })
+}
+
 /** The 3D world behind every page. It sits in the root layout, so it carries on when the page changes. */
 export function World() {
   const { resolvedTheme } = useTheme()
@@ -38,7 +50,8 @@ export function World() {
     let cleanUp = () => {}
 
     // Three.js is large, so it loads after the page can already be used.
-    Promise.all([import("@/components/world/scene"), document.fonts.ready])
+    pageReady()
+      .then(() => Promise.all([import("@/components/world/scene"), document.fonts.ready]))
       .then(([{ WorldScene }]) => {
         if (cancelled) return
         const current = new WorldScene(canvas.current!, readColors())
